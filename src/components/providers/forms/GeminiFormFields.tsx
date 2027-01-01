@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
 import { Download, Info, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
+import { HelpTip } from "@/components/ui/help-tip";
+import { toast } from "@/lib/toast";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import { ApiKeySection, EndpointField, ModelInputWithFetch } from "./shared";
 import {
   fetchModelsForConfig,
+  getAgyModels,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
@@ -18,6 +20,7 @@ interface EndpointCandidate {
 }
 
 interface GeminiFormFieldsProps {
+  appId?: "gemini" | "agy";
   providerId?: string;
   // API Key
   shouldShowApiKey: boolean;
@@ -31,6 +34,8 @@ interface GeminiFormFieldsProps {
 
   // Base URL
   shouldShowSpeedTest: boolean;
+  endpointRequired?: boolean;
+  endpointError?: string;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
   isEndpointModalOpen: boolean;
@@ -46,9 +51,13 @@ interface GeminiFormFieldsProps {
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 export function GeminiFormFields({
+  appId = "gemini",
   providerId,
   shouldShowApiKey,
   apiKey,
@@ -59,6 +68,8 @@ export function GeminiFormFields({
   isPartner,
   partnerPromotionKey,
   shouldShowSpeedTest,
+  endpointRequired = appId !== "agy",
+  endpointError,
   baseUrl,
   onBaseUrlChange,
   isEndpointModalOpen,
@@ -70,6 +81,7 @@ export function GeminiFormFields({
   model,
   onModelChange,
   speedTestEndpoints,
+  proxyUrl,
 }: GeminiFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -77,15 +89,34 @@ export function GeminiFormFields({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
   const handleFetchModels = useCallback(() => {
-    if (!baseUrl || !apiKey) {
+    // agy 官方卡的模型是它自己清单里的显示名，接口的模型 ID 对不上，所以问本机 agy。
+    // 第三方卡不走这里：网关只认模型 ID，在 AgyGatewayFields 里直接问接口。
+    const agy = appId === "agy";
+    const modelBaseUrl = baseUrl.trim();
+    if (!agy && (!modelBaseUrl || !apiKey)) {
       showFetchModelsError(null, t, {
         hasApiKey: !!apiKey,
-        hasBaseUrl: !!baseUrl,
+        hasBaseUrl: !!modelBaseUrl,
       });
       return;
     }
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey)
+    (agy
+      ? getAgyModels({ apiKey, baseUrl: modelBaseUrl })
+      : // Gemini CLI 只说 Gemini 原生协议（v1beta + x-goog-api-key），能被它用的
+        // 网关也必然认这一套；按默认的 Bearer + /v1/models 取，官方 401、网关回 0 条（#8546）。
+        fetchModelsForConfig(
+          modelBaseUrl,
+          apiKey,
+          false,
+          undefined,
+          undefined,
+          {
+            apiFormat: "google-generative-ai",
+            proxyUrl,
+          },
+        )
+    )
       .then((models) => {
         setFetchedModels(models);
         if (models.length === 0) {
@@ -101,7 +132,7 @@ export function GeminiFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, t]);
+  }, [appId, baseUrl, apiKey, proxyUrl, t]);
 
   // 检测是否为 Google 官方（使用 OAuth）
   const isGoogleOfficial =
@@ -111,20 +142,23 @@ export function GeminiFormFields({
     <>
       {/* Google OAuth 提示 */}
       {isGoogleOfficial && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-950">
+        <div className="rounded-lg border border-border-strong bg-subtle p-4">
           <div className="flex gap-3">
-            <Info className="h-5 w-5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
+            <Info className="h-5 w-5 flex-shrink-0 text-fg-1" />
             <div className="space-y-1">
-              <p className="text-sm font-medium text-blue-900 dark:text-blue-100">
+              <p className="text-sm font-medium text-fg-1">
                 {t("provider.form.gemini.oauthTitle", {
                   defaultValue: "OAuth 认证模式",
                 })}
               </p>
-              <p className="text-sm text-blue-700 dark:text-blue-300">
-                {t("provider.form.gemini.oauthHint", {
-                  defaultValue:
-                    "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-                })}
+              <p className="text-sm text-fg-1">
+                {/* Gemini CLI 已对个人账号停服；agy 的官方登录不受影响，仍用原说明 */}
+                {appId === "gemini"
+                  ? t("provider.form.gemini.oauthHintGeminiCli")
+                  : t("provider.form.gemini.oauthHint", {
+                      defaultValue:
+                        "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+                    })}
               </p>
             </div>
           </div>
@@ -137,6 +171,7 @@ export function GeminiFormFields({
           value={apiKey}
           onChange={onApiKeyChange}
           category={category}
+          required
           shouldShowLink={shouldShowApiKeyLink}
           websiteUrl={websiteUrl}
           isPartner={isPartner}
@@ -148,12 +183,19 @@ export function GeminiFormFields({
       {shouldShowSpeedTest && (
         <EndpointField
           id="baseUrl"
+          required={endpointRequired}
+          error={endpointError}
           label={t("providerForm.apiEndpoint", { defaultValue: "API 端点" })}
           value={baseUrl}
           onChange={onBaseUrlChange}
           placeholder={t("providerForm.apiEndpointPlaceholder", {
             defaultValue: "https://your-api-endpoint.com/",
           })}
+          help={
+            appId === "agy" && !endpointRequired
+              ? t("provider.form.agy.endpointHelp")
+              : undefined
+          }
           onManageClick={() => onEndpointModalToggle(true)}
         />
       )}
@@ -162,9 +204,20 @@ export function GeminiFormFields({
       {shouldShowModelField && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <FormLabel htmlFor="gemini-model">
-              {t("provider.form.gemini.model", { defaultValue: "模型" })}
-            </FormLabel>
+            <div className="flex items-center gap-0.5">
+              <FormLabel htmlFor="gemini-model">
+                {t("provider.form.gemini.model", { defaultValue: "模型" })}
+              </FormLabel>
+              {appId === "agy" && (
+                <HelpTip
+                  title={t("provider.form.gemini.model", {
+                    defaultValue: "模型",
+                  })}
+                >
+                  {t("provider.form.agy.modelHelp")}
+                </HelpTip>
+              )}
+            </div>
             <Button
               type="button"
               variant="outline"
@@ -185,7 +238,11 @@ export function GeminiFormFields({
             id="gemini-model"
             value={model}
             onChange={onModelChange}
-            placeholder="gemini-3.5-flash"
+            placeholder={
+              appId === "agy" && !apiKey
+                ? "Gemini 3.8 Flash (High)"
+                : "gemini-3.6-flash"
+            }
             fetchedModels={fetchedModels}
             isLoading={isFetchingModels}
           />
@@ -195,7 +252,7 @@ export function GeminiFormFields({
       {/* 端点测速弹窗 */}
       {shouldShowSpeedTest && isEndpointModalOpen && (
         <EndpointSpeedTest
-          appId="gemini"
+          appId={appId}
           providerId={providerId}
           value={baseUrl}
           onChange={onBaseUrlChange}
@@ -205,6 +262,7 @@ export function GeminiFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -12,19 +13,24 @@ import { useTranslation } from "react-i18next";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import { ToolInstallRow } from "./ToolInstallRow";
 
+export type ToolUpgradePreview = Pick<
+  ToolInstallationReport,
+  | "tool"
+  | "installs"
+  | "command"
+  | "anchored"
+  | "update_plan"
+  | "confirmation_token"
+> & { target_version?: string | null };
+
 interface ToolUpgradeConfirmDialogProps {
   isOpen: boolean;
-  plans: ToolInstallationReport[];
+  plans: ToolUpgradePreview[];
   displayName: (tool: string) => string;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-/**
- * 升级前的「多处安装确认」。仅当某工具检测到 ≥2 处安装时弹出：展示命令行实际命中
- * 哪处（标「默认」= 升级目标）、各处版本，以及锚定后将执行的命令，让用户在
- * 「升级只动其中一处、其余不动」这件事上知情后再确认。单处安装不会走到这里。
- */
 export function ToolUpgradeConfirmDialog({
   isOpen,
   plans,
@@ -33,6 +39,12 @@ export function ToolUpgradeConfirmDialog({
   onCancel,
 }: ToolUpgradeConfirmDialogProps) {
   const { t } = useTranslation();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // 队首切换后移开操作按钮的焦点，按住 Enter/Space 不能继续处理下一项。
+  useEffect(() => {
+    if (isOpen) titleRef.current?.focus();
+  }, [isOpen, plans]);
 
   return (
     <Dialog
@@ -41,58 +53,88 @@ export function ToolUpgradeConfirmDialog({
         if (!open) onCancel();
       }}
     >
-      <DialogContent className="max-w-md" zIndex="alert">
-        <DialogHeader className="space-y-2 border-b-0 bg-transparent pb-0">
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <AlertTriangle className="h-5 w-5 text-yellow-500" />
+      <DialogContent
+        className="max-w-2xl"
+        zIndex="alert"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          titleRef.current?.focus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle ref={titleRef} tabIndex={-1}>
             {t("settings.toolUpgradeConfirmTitle")}
           </DialogTitle>
-          <DialogDescription className="text-sm leading-relaxed">
+          <DialogDescription>
             {t("settings.toolUpgradeConfirmHint")}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[50vh] space-y-3 overflow-y-auto">
+        <div className="min-h-0 space-y-2 overflow-y-auto px-6">
           {plans.map((plan) => (
             <div
-              key={plan.tool}
-              className="space-y-1.5 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-2.5"
+              key={`${plan.tool}:${plan.update_plan?.path ?? ""}`}
+              className="space-y-2 rounded-control border border-border p-3"
             >
-              <div className="text-xs font-medium">
+              <div className="text-body font-medium">
                 {displayName(plan.tool)}
               </div>
               {!plan.anchored && (
-                <div className="text-[10px] leading-snug text-yellow-600 dark:text-yellow-400">
-                  {t("settings.toolUpgradeUnanchoredHint")}
+                <div className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    strokeWidth={1.5}
+                    className="mt-px h-4 w-4 shrink-0"
+                  />
+                  <span className="min-w-0">
+                    {t("settings.toolUpgradeUnanchoredHint")}
+                  </span>
                 </div>
               )}
               <ul className="space-y-1">
                 {plan.installs.map((inst) => (
                   <li key={inst.path}>
-                    <ToolInstallRow inst={inst} />
+                    <ToolInstallRow
+                      inst={inst}
+                      badgeClassName="bg-subtle"
+                      updateTarget={
+                        plan.update_plan
+                          ? plan.update_plan.path === inst.path
+                          : plan.anchored && inst.is_path_default
+                      }
+                    />
                   </li>
                 ))}
               </ul>
-              <div className="space-y-0.5">
-                <div className="text-[10px] text-muted-foreground">
-                  {t("settings.toolUpgradeWillRun")}
+              {plan.command && (
+                <div className="space-y-1">
+                  <div className="text-caption text-fg-2">
+                    {t("settings.toolUpgradeWillRun")}
+                  </div>
+                  <pre className="whitespace-pre-wrap rounded-control bg-subtle px-3 py-2 font-mono text-caption text-fg-1 [overflow-wrap:anywhere]">
+                    <code>{plan.command}</code>
+                  </pre>
                 </div>
-                <code
-                  className="block truncate rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-foreground"
-                  title={plan.command}
-                >
-                  {plan.command}
-                </code>
-              </div>
+              )}
             </div>
           ))}
         </div>
 
-        <DialogFooter className="flex gap-2 border-t-0 bg-transparent pt-2 sm:justify-end">
-          <Button variant="outline" onClick={onCancel}>
+        <DialogFooter>
+          <Button
+            variant="neutral"
+            onClick={(event) => {
+              if (event.detail <= 1) onCancel();
+            }}
+          >
             {t("common.cancel")}
           </Button>
-          <Button onClick={onConfirm}>
+          <Button
+            onClick={(event) => {
+              // 第二次 click 可能已经面对下一项计划，不能把双击视作两次授权。
+              if (event.detail <= 1) onConfirm();
+            }}
+          >
             {t("settings.toolUpgradeConfirmBtn")}
           </Button>
         </DialogFooter>

@@ -1,8 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { useState, useRef, useCallback } from "react";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -11,30 +14,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import { toast } from "sonner";
-import {
-  Download,
-  Plus,
-  Trash2,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-} from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { toast } from "@/lib/toast";
+import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ApiKeySection } from "./shared";
+import {
+  ApiKeySection,
+  FieldError,
+  GptContextWindowHint,
+  ModelDropdown,
+  TokenLimitInput,
+  fieldErrorProps,
+} from "./shared";
+import { REQUIRED_LABEL } from "./BasicFormFields";
+import { positiveInteger } from "@/lib/modelMetadata";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -42,6 +34,11 @@ import {
 } from "@/lib/api/model-fetch";
 import { openclawApiProtocols } from "@/config/openclawProviderPresets";
 import type { ProviderCategory, OpenClawModel } from "@/types";
+import { useCommittableRef } from "@/hooks/useLatestRef";
+import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
+import { openclawPresetModelSources } from "@/config/presetModelMetadata";
+import { fillOpenClawModel, metadataFilledAnything } from "./modelMetadataFill";
 
 interface OpenClawFormFieldsProps {
   // Base URL
@@ -68,7 +65,17 @@ interface OpenClawFormFieldsProps {
   // User-Agent
   userAgent: boolean;
   onUserAgentChange: (checked: boolean) => void;
+
+  /** 按元素 id 取要显示的红字 */
+  errorFor?: (field: string) => string | undefined;
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
+
+/** 一行模型 ID 输入框的元素 id，表单校验按它定位 */
+export const openclawModelIdField = (index: number) =>
+  `openclaw-model-${index}-id`;
 
 export function OpenClawFormFields({
   baseUrl,
@@ -86,11 +93,11 @@ export function OpenClawFormFields({
   onModelsChange,
   userAgent,
   onUserAgentChange,
+  errorFor,
+  proxyUrl,
 }: OpenClawFormFieldsProps) {
   const { t } = useTranslation();
-  const [expandedModels, setExpandedModels] = useState<Record<number, boolean>>(
-    {},
-  );
+  const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
@@ -110,8 +117,16 @@ export function OpenClawFormFields({
   const modelKeys = getModelKeys();
 
   // Toggle advanced section for a model
-  const toggleModelAdvanced = (index: number) => {
-    setExpandedModels((prev) => ({ ...prev, [index]: !prev[index] }));
+  const toggleModelAdvanced = (modelKey: string) => {
+    setExpandedModels((prev) => {
+      const next = new Set(prev);
+      if (next.has(modelKey)) {
+        next.delete(modelKey);
+      } else {
+        next.add(modelKey);
+      }
+      return next;
+    });
   };
 
   // Add a new model entry
@@ -140,7 +155,9 @@ export function OpenClawFormFields({
       return;
     }
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, apiKey)
+    fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
+      proxyUrl,
+    })
       .then((models) => {
         setFetchedModels(models);
         if (models.length === 0) {
@@ -156,20 +173,22 @@ export function OpenClawFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [baseUrl, apiKey, t]);
+  }, [baseUrl, apiKey, proxyUrl, t]);
 
   // Remove a model entry
   const handleRemoveModel = (index: number) => {
+    const removedKey = modelKeysRef.current[index];
     modelKeysRef.current.splice(index, 1);
     const newModels = [...models];
     newModels.splice(index, 1);
     onModelsChange(newModels);
-    // Clean up expanded state
-    setExpandedModels((prev) => {
-      const updated = { ...prev };
-      delete updated[index];
-      return updated;
-    });
+    if (removedKey) {
+      setExpandedModels((prev) => {
+        const next = new Set(prev);
+        next.delete(removedKey);
+        return next;
+      });
+    }
   };
 
   // Update model field
@@ -181,6 +200,37 @@ export function OpenClawFormFields({
     const newModels = [...models];
     newModels[index] = { ...newModels[index], [field]: value };
     onModelsChange(newModels);
+  };
+
+  // 选中拉取到的模型、或手打完模型 ID 后，补上它已知的窗口、输出上限、推理、模态和价格。
+  // 补全可能晚到，要用最新的列表和回调提交。
+  const [modelsRef, commitModels] = useCommittableRef(models, onModelsChange);
+  const typedModelId = useTypedModelId();
+  const fillModelMetadata = useModelMetadataFill({
+    baseUrl,
+    presets: openclawPresetModelSources,
+    prefetch: fetchedModels.length > 0,
+  });
+  const changeModelId = (index: number, id: string) =>
+    commitModels(
+      modelsRef.current.map((model, i) =>
+        i === index ? { ...model, id } : model,
+      ),
+    );
+  const fillModelMetadataFor = (index: number, id: string) => {
+    // 补全晚到时这一行可能已经挪了位置（删了上面的行），按行 key 重新找。
+    const rowKey = modelKeysRef.current[index];
+    fillModelMetadata(id, (metadata) => {
+      const at = modelKeysRef.current.indexOf(rowKey);
+      const current = modelsRef.current[at];
+      if (at < 0 || current?.id !== id) return false;
+      const filled = fillOpenClawModel(current, metadata);
+      if (!metadataFilledAnything(current, filled)) return false;
+      commitModels(
+        modelsRef.current.map((model, i) => (i === at ? filled : model)),
+      );
+      return true;
+    });
   };
 
   // Update model cost
@@ -227,37 +277,29 @@ export function OpenClawFormFields({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t("openclaw.apiProtocolHint", {
-            defaultValue:
-              "选择与供应商 API 兼容的协议类型。大多数供应商使用 OpenAI Completions 格式。",
-          })}
-        </p>
       </div>
 
       {/* Base URL */}
       <div className="space-y-2">
-        <FormLabel htmlFor="openclaw-baseurl">
+        <FormLabel htmlFor="openclaw-baseurl" className={REQUIRED_LABEL}>
           {t("openclaw.baseUrl", { defaultValue: "API 端点" })}
         </FormLabel>
-        <Input
+        <ImeSafeInput
           id="openclaw-baseurl"
           value={baseUrl}
-          onChange={(e) => onBaseUrlChange(e.target.value)}
+          onValueChange={onBaseUrlChange}
           placeholder="https://api.example.com/v1"
+          aria-required
         />
-        <p className="text-xs text-muted-foreground">
-          {t("openclaw.baseUrlHint", {
-            defaultValue: "供应商的 API 端点地址。",
-          })}
-        </p>
       </div>
 
       {/* API Key */}
       <ApiKeySection
         value={apiKey}
         onChange={onApiKeyChange}
-        category={category}
+        // OpenClaw 的 API key 始终由用户自填，没有 OAuth-only 的免 key 官方供应商，
+        // 故不让 official 禁用输入框（与 Hermes 对齐）。
+        category={category === "official" ? undefined : category}
         shouldShowLink={shouldShowApiKeyLink}
         websiteUrl={websiteUrl}
         isPartner={isPartner}
@@ -265,25 +307,28 @@ export function OpenClawFormFields({
       />
 
       {/* User-Agent */}
-      <div className="flex items-center justify-between">
-        <div className="space-y-0.5">
+      <div className="flex items-center justify-between border-l border-border pl-3">
+        <div className="flex items-center gap-1">
           <FormLabel>
             {t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
           </FormLabel>
-          <p className="text-xs text-muted-foreground">
+          <HelpTip
+            title={t("openclaw.userAgent", { defaultValue: "发送 User-Agent" })}
+          >
             {t("openclaw.userAgentHint", {
-              defaultValue: "部分供应商需要浏览器 User-Agent 才能正常访问。",
+              defaultValue:
+                "部分供应商会拒绝没有浏览器 User-Agent 的请求，访问被拒时再打开。",
             })}
-          </p>
+          </HelpTip>
         </div>
         <Switch checked={userAgent} onCheckedChange={onUserAgentChange} />
       </div>
 
       {/* Models Editor */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="space-y-3 border-l border-border pl-3">
+        <div className="flex items-center justify-between gap-3">
           <FormLabel>
-            {t("openclaw.models", { defaultValue: "模型列表" })}
+            {t("openclaw.models", { defaultValue: "模型配置" })}
           </FormLabel>
           <div className="flex gap-1">
             <Button
@@ -315,191 +360,141 @@ export function OpenClawFormFields({
         </div>
 
         {models.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            {t("openclaw.noModels", {
-              defaultValue: "暂无模型配置。点击添加模型来配置可用模型。",
-            })}
+          <p role="status" className="py-2 text-sm text-fg-2">
+            {t("opencode.noModels")}
           </p>
         ) : (
-          <div className="space-y-4">
-            {models.map((model, index) => (
-              <div
-                key={modelKeys[index]}
-                className="p-3 border border-border/50 rounded-lg space-y-3"
-              >
-                {/* Role badge */}
-                <div className="flex items-center">
-                  <span
-                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
-                      index === 0
-                        ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {index === 0
-                      ? t("openclaw.primaryModel", {
-                          defaultValue: "默认模型",
-                        })
-                      : t("openclaw.fallbackModel", {
-                          defaultValue: "回退模型",
-                        })}
-                  </span>
-                </div>
-                {/* Model ID and Name row */}
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 space-y-1">
-                    <label className="text-xs text-muted-foreground">
-                      {t("openclaw.modelId", { defaultValue: "模型 ID" })}
-                    </label>
-                    <div className="flex gap-1">
-                      <Input
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
+              <span className="w-9" />
+              <span className="flex-1">
+                {t("openclaw.modelId", { defaultValue: "模型 ID" })}
+              </span>
+              <span className="flex-1">
+                {t("openclaw.modelName", { defaultValue: "显示名称" })}
+              </span>
+              <span className="w-9" />
+            </div>
+            {models.map((model, index) => {
+              const modelKey = modelKeys[index];
+              const isExpanded = expandedModels.has(modelKey);
+              const idField = openclawModelIdField(index);
+              const idError = errorFor?.(idField);
+              return (
+                <div key={modelKey} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => toggleModelAdvanced(modelKey)}
+                      aria-expanded={isExpanded}
+                      aria-label={t("openclaw.toggleModelDetails", {
+                        defaultValue: "展开或收起模型详情",
+                      })}
+                      className="h-9 w-9 shrink-0"
+                    >
+                      <ChevronRight
+                        className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                          isExpanded ? "rotate-90" : ""
+                        }`}
+                      />
+                    </Button>
+                    <div className="flex min-w-0 flex-1 gap-1">
+                      <ImeSafeInput
+                        id={idField}
                         value={model.id}
-                        onChange={(e) =>
-                          handleModelChange(index, "id", e.target.value)
-                        }
+                        onValueChange={(value) => changeModelId(index, value)}
+                        {...typedModelId((id) =>
+                          fillModelMetadataFor(index, id),
+                        )}
                         placeholder={t("openclaw.modelIdPlaceholder", {
-                          defaultValue: "claude-3-sonnet",
+                          defaultValue: "claude-sonnet-5-5",
                         })}
-                        className="flex-1"
+                        aria-label={t("openclaw.modelId", {
+                          defaultValue: "模型 ID",
+                        })}
+                        className="min-w-0 flex-1"
+                        {...fieldErrorProps(idField, idError)}
                       />
                       {fetchedModels.length > 0 && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="icon"
-                              className="shrink-0"
-                            >
-                              <ChevronDown className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            className="max-h-64 overflow-y-auto z-[200]"
-                          >
-                            {Object.entries(
-                              fetchedModels.reduce(
-                                (acc, m) => {
-                                  const v = m.ownedBy || "Other";
-                                  if (!acc[v]) acc[v] = [];
-                                  acc[v].push(m);
-                                  return acc;
-                                },
-                                {} as Record<string, FetchedModel[]>,
-                              ),
-                            )
-                              .sort(([a], [b]) => a.localeCompare(b))
-                              .map(([vendor, vModels], vi) => (
-                                <div key={vendor}>
-                                  {vi > 0 && <DropdownMenuSeparator />}
-                                  <DropdownMenuLabel>
-                                    {vendor}
-                                  </DropdownMenuLabel>
-                                  {vModels.map((m) => (
-                                    <DropdownMenuItem
-                                      key={m.id}
-                                      onSelect={() =>
-                                        handleModelChange(index, "id", m.id)
-                                      }
-                                    >
-                                      {m.id}
-                                    </DropdownMenuItem>
-                                  ))}
-                                </div>
-                              ))}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <ModelDropdown
+                          models={fetchedModels}
+                          onSelect={(id) => {
+                            changeModelId(index, id);
+                            fillModelMetadataFor(index, id);
+                          }}
+                        />
                       )}
                     </div>
-                  </div>
-                  <div className="flex-1 space-y-1">
-                    <label className="text-xs text-muted-foreground">
-                      {t("openclaw.modelName", { defaultValue: "显示名称" })}
-                    </label>
-                    <Input
+                    <ImeSafeInput
                       value={model.name}
-                      onChange={(e) =>
-                        handleModelChange(index, "name", e.target.value)
+                      onValueChange={(value) =>
+                        handleModelChange(index, "name", value)
                       }
                       placeholder={t("openclaw.modelNamePlaceholder", {
                         defaultValue: "Claude 3 Sonnet",
                       })}
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleRemoveModel(index)}
-                    className="h-9 w-9 mt-5 text-muted-foreground hover:text-destructive"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-
-                {/* Advanced Options (Collapsible) */}
-                <Collapsible
-                  open={expandedModels[index] ?? false}
-                  onOpenChange={() => toggleModelAdvanced(index)}
-                >
-                  <CollapsibleTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      {expandedModels[index] ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                      {t("openclaw.advancedOptions", {
-                        defaultValue: "高级选项",
+                      aria-label={t("openclaw.modelName", {
+                        defaultValue: "显示名称",
                       })}
-                    </Button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="space-y-3 pt-2">
-                    {/* Reasoning, Input Types row */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.reasoning", {
-                            defaultValue: "推理模式",
-                          })}
-                        </label>
-                        <div className="flex items-center h-9 gap-2">
+                      className="min-w-0 flex-1"
+                    />
+                    <HoverTip
+                      content={t("openclaw.removeModel", {
+                        defaultValue: "移除模型",
+                      })}
+                    >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRemoveModel(index)}
+                        aria-label={t("openclaw.removeModel", {
+                          defaultValue: "移除模型",
+                        })}
+                        className="h-9 w-9 shrink-0 text-fg-2 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </HoverTip>
+                  </div>
+                  <FieldError
+                    field={idField}
+                    message={idError}
+                    className="ml-11"
+                  />
+
+                  {isExpanded && (
+                    <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2 animate-in fade-in-0 slide-in-from-top-1 duration-200 motion-reduce:animate-none">
+                      <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
+                        <div className="flex items-center gap-2.5">
+                          <FormLabel
+                            htmlFor={`openclaw-model-reasoning-${modelKey}`}
+                            className="cursor-pointer"
+                          >
+                            {t("openclaw.reasoning", {
+                              defaultValue: "支持扩展思考",
+                            })}
+                          </FormLabel>
                           <Switch
+                            id={`openclaw-model-reasoning-${modelKey}`}
                             checked={model.reasoning ?? false}
                             onCheckedChange={(checked) =>
                               handleModelChange(index, "reasoning", checked)
                             }
                           />
-                          <span className="text-xs text-muted-foreground">
-                            {model.reasoning
-                              ? t("openclaw.reasoningOn", {
-                                  defaultValue: "启用",
-                                })
-                              : t("openclaw.reasoningOff", {
-                                  defaultValue: "关闭",
-                                })}
-                          </span>
                         </div>
-                      </div>
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.inputTypes", {
-                            defaultValue: "输入类型",
-                          })}
-                        </label>
-                        {/* "text" is checked by default but can be unchecked —
-                            some models genuinely don't support text input, and
-                            OpenClaw works fine with an empty or image-only array. */}
-                        <div className="flex items-center gap-4 h-9">
+                        <div className="flex items-center gap-3">
+                          <FormLabel>
+                            {t("openclaw.inputTypes", {
+                              defaultValue: "输入类型",
+                            })}
+                          </FormLabel>
                           {(["text", "image"] as const).map((type) => (
                             <label
                               key={type}
-                              className="flex items-center gap-1.5 cursor-pointer select-none"
+                              className="flex cursor-pointer select-none items-center gap-1.5"
                             >
                               <Checkbox
                                 checked={(model.input ?? ["text"]).includes(
@@ -509,161 +504,185 @@ export function OpenClawFormFields({
                                   const current = model.input ?? ["text"];
                                   const next = checked
                                     ? [...new Set([...current, type])]
-                                    : current.filter((v) => v !== type);
+                                    : current.filter((value) => value !== type);
                                   handleModelChange(index, "input", next);
                                 }}
                               />
-                              <span className="text-xs">{type}</span>
+                              <span className="text-xs">
+                                {type === "text"
+                                  ? t("openclaw.inputTypeText")
+                                  : t("openclaw.inputTypeImage")}
+                              </span>
                             </label>
                           ))}
                         </div>
                       </div>
-                      <div className="flex-1" />
-                    </div>
 
-                    {/* Context Window and Max Tokens row */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.contextWindow", {
+                      <div className="space-y-1">
+                        <FormLabel
+                          htmlFor={`openclaw-model-context-${modelKey}`}
+                          className="text-xs text-fg-2"
+                        >
+                          {t("providerForm.tokenLimits.contextWindow", {
                             defaultValue: "上下文窗口",
                           })}
-                        </label>
-                        <Input
-                          type="number"
-                          value={model.contextWindow ?? ""}
-                          onChange={(e) =>
+                        </FormLabel>
+                        <TokenLimitInput
+                          kind="context"
+                          id={`openclaw-model-context-${modelKey}`}
+                          value={model.contextWindow}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "contextWindow",
-                              e.target.value
-                                ? parseInt(e.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="200000"
+                        />
+                        <GptContextWindowHint
+                          modelId={model.id}
+                          contextWindow={model.contextWindow}
                         />
                       </div>
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.maxTokens", {
-                            defaultValue: "最大输出 Tokens",
+                      <div className="space-y-1">
+                        <FormLabel
+                          htmlFor={`openclaw-model-max-tokens-${modelKey}`}
+                          className="text-xs text-fg-2"
+                        >
+                          {t("providerForm.tokenLimits.maxOutputTokens", {
+                            defaultValue: "最大输出 Token",
                           })}
-                        </label>
-                        <Input
-                          type="number"
-                          value={model.maxTokens ?? ""}
-                          onChange={(e) =>
+                        </FormLabel>
+                        <TokenLimitInput
+                          kind="output"
+                          id={`openclaw-model-max-tokens-${modelKey}`}
+                          value={model.maxTokens}
+                          onChange={(value) =>
                             handleModelChange(
                               index,
                               "maxTokens",
-                              e.target.value
-                                ? parseInt(e.target.value)
-                                : undefined,
+                              positiveInteger(value),
                             )
                           }
-                          placeholder="32000"
                         />
                       </div>
-                      <div className="flex-1" />
-                    </div>
 
-                    {/* Cost row */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.inputCost", {
-                            defaultValue: "输入价格 ($/M tokens)",
+                      <div className="space-y-2 sm:col-span-2">
+                        <span className="text-xs font-medium text-fg-2">
+                          {t("openclaw.modelCost", {
+                            defaultValue: "成本（$/百万 Token）",
                           })}
-                        </label>
-                        <Input
-                          type="number"
-                          step="0.001"
-                          value={model.cost?.input ?? ""}
-                          onChange={(e) =>
-                            handleCostChange(index, "input", e.target.value)
-                          }
-                          placeholder="3"
-                        />
+                        </span>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <FormLabel
+                              htmlFor={`openclaw-model-input-cost-${modelKey}`}
+                              className="text-xs text-fg-2"
+                            >
+                              {t("openclaw.inputCost", {
+                                defaultValue: "输入",
+                              })}
+                            </FormLabel>
+                            <Input
+                              id={`openclaw-model-input-cost-${modelKey}`}
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={model.cost?.input ?? ""}
+                              onChange={(event) =>
+                                handleCostChange(
+                                  index,
+                                  "input",
+                                  event.target.value,
+                                )
+                              }
+                              placeholder="3"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <FormLabel
+                              htmlFor={`openclaw-model-output-cost-${modelKey}`}
+                              className="text-xs text-fg-2"
+                            >
+                              {t("openclaw.outputCost", {
+                                defaultValue: "输出",
+                              })}
+                            </FormLabel>
+                            <Input
+                              id={`openclaw-model-output-cost-${modelKey}`}
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={model.cost?.output ?? ""}
+                              onChange={(event) =>
+                                handleCostChange(
+                                  index,
+                                  "output",
+                                  event.target.value,
+                                )
+                              }
+                              placeholder="15"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <FormLabel
+                              htmlFor={`openclaw-model-cache-read-${modelKey}`}
+                              className="text-xs text-fg-2"
+                            >
+                              {t("openclaw.cacheReadCost", {
+                                defaultValue: "缓存读取",
+                              })}
+                            </FormLabel>
+                            <Input
+                              id={`openclaw-model-cache-read-${modelKey}`}
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={model.cost?.cacheRead ?? ""}
+                              onChange={(event) =>
+                                handleCostChange(
+                                  index,
+                                  "cacheRead",
+                                  event.target.value,
+                                )
+                              }
+                              placeholder="0.3"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <FormLabel
+                              htmlFor={`openclaw-model-cache-write-${modelKey}`}
+                              className="text-xs text-fg-2"
+                            >
+                              {t("openclaw.cacheWriteCost", {
+                                defaultValue: "缓存写入",
+                              })}
+                            </FormLabel>
+                            <Input
+                              id={`openclaw-model-cache-write-${modelKey}`}
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={model.cost?.cacheWrite ?? ""}
+                              onChange={(event) =>
+                                handleCostChange(
+                                  index,
+                                  "cacheWrite",
+                                  event.target.value,
+                                )
+                              }
+                              placeholder="3.75"
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.outputCost", {
-                            defaultValue: "输出价格 ($/M tokens)",
-                          })}
-                        </label>
-                        <Input
-                          type="number"
-                          step="0.001"
-                          value={model.cost?.output ?? ""}
-                          onChange={(e) =>
-                            handleCostChange(index, "output", e.target.value)
-                          }
-                          placeholder="15"
-                        />
-                      </div>
-                      <div className="flex-1" />
                     </div>
-
-                    {/* Cache Cost row */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.cacheReadCost", {
-                            defaultValue: "缓存读取价格 ($/M tokens)",
-                          })}
-                        </label>
-                        <Input
-                          type="number"
-                          step="0.001"
-                          value={model.cost?.cacheRead ?? ""}
-                          onChange={(e) =>
-                            handleCostChange(index, "cacheRead", e.target.value)
-                          }
-                          placeholder="0.3"
-                        />
-                      </div>
-                      <div className="flex-1 space-y-1">
-                        <label className="text-xs text-muted-foreground">
-                          {t("openclaw.cacheWriteCost", {
-                            defaultValue: "缓存写入价格 ($/M tokens)",
-                          })}
-                        </label>
-                        <Input
-                          type="number"
-                          step="0.001"
-                          value={model.cost?.cacheWrite ?? ""}
-                          onChange={(e) =>
-                            handleCostChange(
-                              index,
-                              "cacheWrite",
-                              e.target.value,
-                            )
-                          }
-                          placeholder="3.75"
-                        />
-                      </div>
-                      <div className="flex-1" />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {t("openclaw.cacheCostHint", {
-                        defaultValue:
-                          "缓存价格用于计算 Prompt Caching 的成本。如不使用缓存可留空。",
-                      })}
-                    </p>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
-            ))}
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
-
-        <p className="text-xs text-muted-foreground">
-          {t("openclaw.modelsHint", {
-            defaultValue:
-              "配置该供应商支持的模型。第一个模型为默认模型（Primary），其余为回退模型（Fallback）。拖拽或调整顺序可更改默认模型。",
-          })}
-        </p>
       </div>
     </>
   );

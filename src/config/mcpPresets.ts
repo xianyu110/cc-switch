@@ -25,7 +25,7 @@ const createNpxCommand = (
 
 // 预设 MCP（逻辑简化版）：
 // - 仅包含最常用、可快速落地的 stdio 模式示例
-// - 不涉及分类/模板/测速等复杂逻辑，默认以 disabled 形式"回种"到 config.json
+// - 不涉及分类/模板/测速等复杂逻辑，存入 SQLite（cc-switch.db）并按应用维护各自的 apps 启用开关
 // - 用户可在 MCP 面板中一键启用/编辑
 // - description 字段使用国际化 key，在使用时通过 t() 函数获取翻译
 export const mcpPresets: McpPreset[] = [
@@ -43,11 +43,13 @@ export const mcpPresets: McpPreset[] = [
   },
   {
     id: "time",
-    name: "@modelcontextprotocol/server-time",
+    name: "mcp-server-time",
     tags: ["stdio", "time", "utility"],
+    // 官方 time 服务器只发布在 PyPI（mcp-server-time），npm 上没有 @modelcontextprotocol/server-time
     server: {
       type: "stdio",
-      ...createNpxCommand("@modelcontextprotocol/server-time", ["-y"]),
+      command: "uvx",
+      args: ["mcp-server-time"],
     } as McpServerSpec,
     homepage: "https://github.com/modelcontextprotocol/servers",
     docs: "https://github.com/modelcontextprotocol/servers/tree/main/src/time",
@@ -100,5 +102,3 @@ export const getMcpPresetWithDescription = (
     description: t(descriptionKey),
   } as McpServer;
 };
-
-export default mcpPresets;

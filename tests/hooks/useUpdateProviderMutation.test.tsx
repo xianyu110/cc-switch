@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUpdateProviderMutation } from "@/lib/query/mutations";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys, usageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
+import { server } from "../msw/server";
 
 const apiMocks = vi.hoisted(() => ({
   update: vi.fn(),
@@ -68,7 +71,8 @@ function createProvider(overrides: Partial<Provider> = {}): Provider {
 }
 
 beforeEach(() => {
-  apiMocks.update.mockReset().mockResolvedValue(true);
+  vi.clearAllMocks();
+  apiMocks.update.mockReset().mockResolvedValue({ clientConfigChanged: false });
 });
 
 describe("useUpdateProviderMutation", () => {
@@ -83,12 +87,17 @@ describe("useUpdateProviderMutation", () => {
       await result.current.mutateAsync({ provider });
     });
 
-    expect(apiMocks.update).toHaveBeenCalledWith(provider, "codex", undefined);
+    expect(apiMocks.update).toHaveBeenCalledWith(
+      provider,
+      "codex",
+      undefined,
+      undefined,
+    );
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["providers", "codex"],
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: usageKeys.script("provider-b", "codex"),
+      queryKey: providerUsageKeys.script("provider-b", "codex"),
     });
     expect(invalidateSpy).not.toHaveBeenCalledWith({
       queryKey: usageKeys.all,
@@ -113,15 +122,135 @@ describe("useUpdateProviderMutation", () => {
       provider,
       "openclaw",
       "provider-old",
+      undefined,
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: usageKeys.script("provider-new", "openclaw"),
+      queryKey: providerUsageKeys.script("provider-new", "openclaw"),
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: usageKeys.script("provider-old", "openclaw"),
+      queryKey: providerUsageKeys.script("provider-old", "openclaw"),
     });
     expect(invalidateSpy).not.toHaveBeenCalledWith({
       queryKey: usageKeys.all,
     });
+  });
+
+  it("refreshes Pi provider caches even when an update fails", async () => {
+    apiMocks.update.mockRejectedValueOnce(new Error("conflict"));
+    const { wrapper, invalidateSpy } = createWrapper();
+    const provider = createProvider({ id: "pi-provider" });
+    const { result } = renderHook(() => useUpdateProviderMutation("pi"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ provider })).rejects.toThrow(
+        "conflict",
+      );
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["pi", "currentState"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["providers", "pi"],
+    });
+  });
+
+  // 保存当前绑号的 Grok 官方卡可能改写 CLI 登录：成功失败都重读授权中心和 CLI 额度
+  it.each([false, true])(
+    "invalidates the xAI account list and Grok CLI quota after a grokbuild update (failed=%s)",
+    async (fails) => {
+      if (fails) apiMocks.update.mockRejectedValue(new Error("boom"));
+      const { wrapper, invalidateSpy } = createWrapper();
+      const { result } = renderHook(
+        () => useUpdateProviderMutation("grokbuild"),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await result.current
+          .mutateAsync({ provider: createProvider() })
+          .catch(() => undefined);
+      });
+
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "xai_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "grokbuild"],
+      });
+    },
+  );
+
+  it("leaves the Grok caches alone for other apps", async () => {
+    const { wrapper, invalidateSpy } = createWrapper();
+    const { result } = renderHook(() => useUpdateProviderMutation("claude"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ provider: createProvider() });
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: ["managed-auth-status", "xai_oauth"],
+    });
+  });
+
+  it("attaches desktop restart action only when the config of an app with a desktop client changed", async () => {
+    server.use(
+      http.post("http://tauri.local/get_desktop_app_status", () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: false,
+          displayName: "Codex",
+        }),
+      ),
+    );
+
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useUpdateProviderMutation("codex"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ provider: createProvider() });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toast.success).toHaveBeenCalledTimes(1);
+
+    vi.mocked(toast.success).mockClear();
+    apiMocks.update.mockResolvedValueOnce({ clientConfigChanged: true });
+
+    await act(async () => {
+      await result.current.mutateAsync({ provider: createProvider() });
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(toast.success).toHaveBeenNthCalledWith(
+      2,
+      "供应商更新成功",
+      expect.objectContaining({
+        description: "mode.toast.restartHint",
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+
+    vi.mocked(toast.success).mockClear();
+    apiMocks.update.mockResolvedValueOnce({ clientConfigChanged: true });
+    const { result: geminiResult } = renderHook(
+      () => useUpdateProviderMutation("gemini"),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await geminiResult.current.mutateAsync({ provider: createProvider() });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toast.success).toHaveBeenCalledTimes(1);
   });
 });

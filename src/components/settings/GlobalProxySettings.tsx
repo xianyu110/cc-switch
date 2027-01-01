@@ -8,6 +8,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Loader2, TestTube2, Search, Eye, EyeOff, X } from "lucide-react";
 import {
   useGlobalProxyUrl,
@@ -16,58 +17,11 @@ import {
   useScanProxies,
   type DetectedProxy,
 } from "@/hooks/useGlobalProxy";
-
-/** 从完整 URL 提取认证信息 */
-function extractAuth(url: string): {
-  baseUrl: string;
-  username: string;
-  password: string;
-} {
-  if (!url.trim()) return { baseUrl: "", username: "", password: "" };
-
-  try {
-    const parsed = new URL(url);
-    const username = decodeURIComponent(parsed.username || "");
-    const password = decodeURIComponent(parsed.password || "");
-    // 移除认证信息，获取基础 URL
-    parsed.username = "";
-    parsed.password = "";
-    return { baseUrl: parsed.toString(), username, password };
-  } catch {
-    return { baseUrl: url, username: "", password: "" };
-  }
-}
-
-/** 将认证信息合并到 URL */
-function mergeAuth(
-  baseUrl: string,
-  username: string,
-  password: string,
-): string {
-  if (!baseUrl.trim()) return "";
-  if (!username.trim()) return baseUrl;
-
-  try {
-    const parsed = new URL(baseUrl);
-    // URL 对象的 username/password setter 会自动进行 percent-encoding
-    // 不要使用 encodeURIComponent，否则会导致双重编码
-    parsed.username = username.trim();
-    if (password) {
-      parsed.password = password;
-    }
-    return parsed.toString();
-  } catch {
-    // URL 解析失败，尝试手动插入（此时需要手动编码）
-    const match = baseUrl.match(/^(\w+:\/\/)(.+)$/);
-    if (match) {
-      const auth = password
-        ? `${encodeURIComponent(username.trim())}:${encodeURIComponent(password)}@`
-        : `${encodeURIComponent(username.trim())}@`;
-      return `${match[1]}${auth}${match[2]}`;
-    }
-    return baseUrl;
-  }
-}
+import {
+  extractProxyAuth,
+  hasProxyCredentialsAndHost,
+  mergeProxyAuth,
+} from "@/lib/proxyUrl";
 
 export function GlobalProxySettings() {
   const { t } = useTranslation();
@@ -85,14 +39,18 @@ export function GlobalProxySettings() {
 
   // 计算完整 URL（含认证信息）
   const fullUrl = useMemo(
-    () => mergeAuth(url, username, password),
+    () => mergeProxyAuth(url, username, password),
     [url, username, password],
   );
 
   // 同步远程配置
   useEffect(() => {
     if (savedUrl !== undefined) {
-      const { baseUrl, username: u, password: p } = extractAuth(savedUrl || "");
+      const {
+        baseUrl,
+        username: u,
+        password: p,
+      } = extractProxyAuth(savedUrl || "");
       setUrl(baseUrl);
       setUsername(u);
       setPassword(p);
@@ -101,7 +59,13 @@ export function GlobalProxySettings() {
   }, [savedUrl]);
 
   const handleSave = async () => {
-    await setMutation.mutateAsync(fullUrl);
+    // 回车保存不会先触发失焦，同一次事件内要使用刚拆出的凭据。
+    const typed = splitAddressCredentials(url);
+    await setMutation.mutateAsync(
+      typed
+        ? mergeProxyAuth(typed.baseUrl, typed.username, typed.password)
+        : fullUrl,
+    );
     setDirty(false);
   };
 
@@ -117,12 +81,19 @@ export function GlobalProxySettings() {
   };
 
   const handleSelect = (proxyUrl: string) => {
-    const { baseUrl, username: u, password: p } = extractAuth(proxyUrl);
-    setUrl(baseUrl);
-    setUsername(u);
-    setPassword(p);
+    const parts = extractProxyAuth(proxyUrl);
+    setUrl(parts.baseUrl);
+    setUsername(parts.username);
+    setPassword(parts.password);
     setDirty(true);
     setDetected([]);
+    return parts;
+  };
+
+  const splitAddressCredentials = (next: string) => {
+    if (!hasProxyCredentialsAndHost(next)) return;
+    setShowPassword(false);
+    return handleSelect(next);
   };
 
   const handleClear = () => {
@@ -142,7 +113,7 @@ export function GlobalProxySettings() {
   if (isLoading && savedUrl === undefined) {
     return (
       <div className="flex items-center justify-center p-4">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        <Loader2 className="h-5 w-5 animate-spin text-fg-2" />
       </div>
     );
   }
@@ -150,9 +121,7 @@ export function GlobalProxySettings() {
   return (
     <div className="space-y-3">
       {/* 描述 */}
-      <p className="text-sm text-muted-foreground">
-        {t("settings.globalProxy.hint")}
-      </p>
+      <p className="text-sm text-fg-2">{t("settings.globalProxy.hint")}</p>
 
       {/* 代理地址输入框和按钮 */}
       <div className="flex gap-2">
@@ -163,51 +132,76 @@ export function GlobalProxySettings() {
             setUrl(e.target.value);
             setDirty(true);
           }}
+          onPaste={(e) => {
+            const pasted = e.clipboardData
+              .getData("text")
+              .replace(/[\r\n]+/g, "");
+            const start =
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length;
+            const end =
+              e.currentTarget.selectionEnd ?? e.currentTarget.value.length;
+            const next =
+              e.currentTarget.value.slice(0, start) +
+              pasted +
+              e.currentTarget.value.slice(end);
+            if (splitAddressCredentials(next)) {
+              e.preventDefault();
+            }
+          }}
+          onBlur={(e) => {
+            splitAddressCredentials(e.target.value);
+          }}
           onKeyDown={handleKeyDown}
           className="font-mono text-sm flex-1"
         />
-        <Button
-          variant="outline"
-          size="icon"
-          disabled={scanMutation.isPending}
-          onClick={handleScan}
-          title={t("settings.globalProxy.scan")}
-        >
-          {scanMutation.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Search className="h-4 w-4" />
-          )}
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          disabled={!fullUrl || testMutation.isPending}
-          onClick={handleTest}
-          title={t("settings.globalProxy.test")}
-        >
-          {testMutation.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <TestTube2 className="h-4 w-4" />
-          )}
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          disabled={!url && !username && !password}
-          onClick={handleClear}
-          title={t("settings.globalProxy.clear")}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        <HoverTip content={t("settings.globalProxy.scan")}>
+          <Button
+            variant="outline"
+            size="icon"
+            disabled={scanMutation.isPending}
+            onClick={handleScan}
+            aria-label={t("settings.globalProxy.scan")}
+          >
+            {scanMutation.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Search className="h-4 w-4" />
+            )}
+          </Button>
+        </HoverTip>
+        <HoverTip content={t("settings.globalProxy.test")}>
+          <Button
+            variant="outline"
+            size="icon"
+            disabled={!fullUrl || testMutation.isPending}
+            onClick={handleTest}
+            aria-label={t("settings.globalProxy.test")}
+          >
+            {testMutation.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <TestTube2 className="h-4 w-4" />
+            )}
+          </Button>
+        </HoverTip>
+        <HoverTip content={t("settings.globalProxy.clear")}>
+          <Button
+            variant="outline"
+            size="icon"
+            disabled={!url && !username && !password}
+            onClick={handleClear}
+            aria-label={t("settings.globalProxy.clear")}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </HoverTip>
         <Button
           onClick={handleSave}
           disabled={!dirty || setMutation.isPending}
           size="sm"
         >
           {setMutation.isPending && (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
           )}
           {t("common.save")}
         </Button>
@@ -246,9 +240,9 @@ export function GlobalProxySettings() {
             tabIndex={-1}
           >
             {showPassword ? (
-              <EyeOff className="h-4 w-4 text-muted-foreground" />
+              <EyeOff className="h-4 w-4 text-fg-2" />
             ) : (
-              <Eye className="h-4 w-4 text-muted-foreground" />
+              <Eye className="h-4 w-4 text-fg-2" />
             )}
           </Button>
         </div>

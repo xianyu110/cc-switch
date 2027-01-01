@@ -1,35 +1,66 @@
 import React, { useState } from "react";
-import { Play, Wand2, Eye, EyeOff, Save, ExternalLink } from "lucide-react";
-import { toast } from "sonner";
+import {
+  ChevronDown,
+  ChevronRight,
+  Play,
+  Wand2,
+  Eye,
+  EyeOff,
+  Save,
+  ExternalLink,
+} from "lucide-react";
+import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Provider, UsageScript, UsageData, createUsageScript } from "@/types";
 import { usageApi, settingsApi, type AppId } from "@/lib/api";
-import { copilotGetUsage, copilotGetUsageForAccount } from "@/lib/api/copilot";
+import {
+  copilotCliSignedInAccount,
+  copilotGetUsage,
+  copilotGetUsageForAccount,
+} from "@/lib/api/copilot";
+import { isCopilotByok } from "@/config/copilotConfig";
 import { useSettingsQuery } from "@/lib/query";
+import { copilotQuotaQueryKey, toCopilotQuota } from "@/lib/query/copilot";
+import { providerUsageKeys } from "@/lib/query/usage";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
+import { extractErrorMessage } from "@/utils/errorUtils";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import {
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
+import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import JsonEditor from "./JsonEditor";
 import * as prettier from "prettier/standalone";
 import * as parserBabel from "prettier/parser-babel";
 import * as pluginEstree from "prettier/plugins/estree";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
-import { TEMPLATE_TYPES, PROVIDER_TYPES } from "@/config/constants";
+import {
+  TEMPLATE_TYPES,
+  PROVIDER_TYPES,
+  type TemplateType,
+} from "@/config/constants";
 import {
   CODING_PLAN_PROVIDERS,
   detectCodingPlanProvider,
+  isMinimaxPaygKey,
 } from "@/config/codingPlanProviders";
+import { detectBalanceProvider } from "@/config/balanceProviders";
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
+import { appHas } from "@/config/appSpecs";
 
 /**
  * 火山引擎账号级 AccessKey 的密钥管理页（IAM）。
@@ -38,6 +69,13 @@ import { formatUsageDataSummary } from "@/utils/usageDisplay";
  */
 const VOLCENGINE_KEY_CONSOLE_URL =
   "https://console.volcengine.com/iam/keymanage";
+// 智谱团队套餐用量页（组织 ID / 项目 ID 在此页 URL 或管理后台可见）
+const ZHIPU_TEAM_USAGE_URL = "https://bigmodel.cn/coding-plan/team/usage-stats";
+// MiniMax Admin Key 创建页，国内站与国际站账号不通用
+const MINIMAX_ADMIN_KEY_URL_CN =
+  "https://platform.minimax.cn/console/admin-keys";
+const MINIMAX_ADMIN_KEY_URL_EN =
+  "https://platform.minimax.io/console/admin-keys";
 
 interface UsageScriptModalProps {
   provider: Provider;
@@ -111,6 +149,40 @@ const generatePresetTemplates = (
   },
 })`,
 
+  // Sub2API 的 /v1/usage 用 API Key 认证；供应商地址带不带 /v1 都能拼出同一个地址。
+  // 订阅分组不限量时 remaining 为 -1，不当作余额显示
+  [TEMPLATE_TYPES.SUB2API]: `({
+  request: {
+    url: "{{baseUrl}}".replace(/\\/+$/, "").replace(/\\/v1$/, "") + "/v1/usage",
+    method: "GET",
+    headers: {
+      "Authorization": "Bearer {{apiKey}}",
+      "User-Agent": "cc-switch/1.0"
+    }
+  },
+  extractor: function (response) {
+    var quota = response.quota || {};
+    var result = {
+      isValid: response.isValid !== false,
+      unit: response.unit || quota.unit || "USD"
+    };
+    if (typeof response.planName === "string") result.planName = response.planName;
+    if (typeof response.remaining === "number" && response.remaining >= 0) {
+      result.remaining = response.remaining;
+    }
+    if (quota.limit > 0) {
+      result.used = quota.used;
+      result.total = quota.limit;
+    }
+    if (!result.isValid) {
+      result.invalidMessage = response.status
+        ? String(response.status)
+        : "${t("usageScript.queryFailedMessage")}";
+    }
+    return result;
+  },
+})`,
+
   // GitHub Copilot 模板不需要脚本，使用专用 API
   [TEMPLATE_TYPES.GITHUB_COPILOT]: "",
 
@@ -129,6 +201,7 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
   [TEMPLATE_TYPES.CUSTOM]: "usageScript.templateCustom",
   [TEMPLATE_TYPES.GENERAL]: "usageScript.templateGeneral",
   [TEMPLATE_TYPES.NEW_API]: "usageScript.templateNewAPI",
+  [TEMPLATE_TYPES.SUB2API]: "usageScript.templateSub2API",
   [TEMPLATE_TYPES.GITHUB_COPILOT]: "usageScript.templateCopilot",
   [TEMPLATE_TYPES.TOKEN_PLAN]: "usageScript.templateTokenPlan",
   [TEMPLATE_TYPES.BALANCE]: "usageScript.templateBalance",
@@ -136,27 +209,8 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
     "usageScript.templateOfficialSubscription",
 };
 
-/** 官方余额查询供应商检测 */
-const BALANCE_PROVIDERS = [
-  { id: "deepseek", label: "DeepSeek", pattern: /api\.deepseek\.com/i },
-  { id: "stepfun", label: "StepFun", pattern: /api\.stepfun\.(ai|com)/i },
-  {
-    id: "siliconflow",
-    label: "SiliconFlow",
-    pattern: /api\.siliconflow\.(cn|com)/i,
-  },
-  { id: "openrouter", label: "OpenRouter", pattern: /openrouter\.ai/i },
-  { id: "novita", label: "Novita AI", pattern: /api\.novita\.ai/i },
-] as const;
-
-/** 根据 Base URL 自动检测余额查询供应商 */
-function detectBalanceProvider(baseUrl: string | undefined): boolean {
-  if (!baseUrl) return false;
-  return BALANCE_PROVIDERS.some((bp) => bp.pattern.test(baseUrl));
-}
-
 function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
-  if (!["claude", "codex", "gemini"].includes(appId)) return false;
+  if (!appHas(appId, "officialSubscription")) return false;
   if (provider.category === "official") return true;
 
   const config = provider.settingsConfig as Record<string, any>;
@@ -175,7 +229,7 @@ function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
       (!apiKey || (typeof apiKey === "string" && apiKey.trim() === ""))
     );
   }
-  if (appId === "gemini") {
+  if (appId === "gemini" || appId === "agy") {
     const env = config?.env || {};
     const apiKey = env.GEMINI_API_KEY;
     const baseUrl = env.GOOGLE_GEMINI_BASE_URL;
@@ -184,6 +238,12 @@ function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
       (!baseUrl || (typeof baseUrl === "string" && baseUrl.trim() === ""))
     );
   }
+  // grokbuild 不做配置启发式，只认上方的 category === "official"：官方态判定
+  // 在后端是 TOML 解析（grok_config::is_official_live_config），正则无法忠实
+  // 镜像（引号键/inline table/非法 TOML 均会误判为官方），误判会让本组件的
+  // state 初始化丢弃已保存的非官方脚本。claude/codex/gemini 的启发式建立在
+  // 已解析的 JSON 字段上是精确的，不受此限。官方判定以 category 为 SSOT 的
+  // 理由见 ProviderCard 中的注释。
   return false;
 }
 
@@ -209,6 +269,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
   // 生成带国际化的预设模板
   const PRESET_TEMPLATES = generatePresetTemplates(t);
+
+  // 供应商级代理：官方供应商只走全局代理（与后端 `Provider::proxy_url` 一致）
+  const providerProxyUrl =
+    provider.category === "official" ? undefined : provider.meta?.proxyUrl;
 
   // 从 provider 的 settingsConfig 中提取 API Key 和 Base URL
   const getProviderCredentials = (): {
@@ -251,7 +315,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey,
             baseUrl: extractCodexBaseUrl(configToml),
           };
-        } else if (appId === "gemini") {
+        } else if (appId === "gemini" || appId === "agy") {
           // Gemini: { env: { GEMINI_API_KEY, GOOGLE_GEMINI_BASE_URL } }
           // Key fallback mirrors the backend resolver (Provider::resolve_usage_credentials).
           const env = (config as any).env || {};
@@ -259,20 +323,76 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey: env.GEMINI_API_KEY || env.GOOGLE_API_KEY,
             baseUrl: env.GOOGLE_GEMINI_BASE_URL,
           };
+        } else if (appId === "grokbuild") {
+          const grokConfig = parseGrokBuildConfig(
+            (config as any).config,
+            provider.name,
+          );
+          return {
+            apiKey: grokConfig.apiKey,
+            baseUrl: grokConfig.baseUrl,
+          };
         } else if (appId === "hermes") {
           // Hermes: settingsConfig 顶层扁平（snake_case，对应 config.yaml）
           return {
             apiKey: (config as any).api_key,
             baseUrl: (config as any).base_url,
           };
-        } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+        } else if (appId === "kimi") {
+          // Kimi Code: 凭据在 provider.{base_url, api_key}（snake_case，对应 config.toml）
+          const kimiProvider = (config as any).provider || {};
+          return {
+            apiKey: kimiProvider.api_key,
+            baseUrl: kimiProvider.base_url,
+          };
+        } else if (appHas(appId, "piFamily")) {
+          // Pi / Oh My Pi: provider values are camelCase; a model may override baseUrl.
+          const root = config as any;
+          const firstModel = Array.isArray(root.models)
+            ? root.models[0]
+            : undefined;
+          return {
+            apiKey: root.apiKey,
+            baseUrl: firstModel?.baseUrl || root.baseUrl,
+          };
+        } else if (appId === "workbuddy") {
+          // WorkBuddy models.json: shared url / apiKey, or the first model's overrides.
+          // url is the full chat/completions endpoint, same trim as the backend resolver.
+          const root = config as any;
+          const firstModel = Array.isArray(root.models)
+            ? root.models[0]
+            : undefined;
+          const url: string | undefined = root.url || firstModel?.url;
+          return {
+            apiKey: root.apiKey || firstModel?.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "codebuddy") {
+          // CodeBuddy models.json entry: url is the full chat/completions endpoint,
+          // same trim as the backend resolver.
+          const root = config as any;
+          const url: string | undefined = root.url;
+          return {
+            apiKey: root.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "openclaw" || appId === "qoder") {
+          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
           };
-        } else if (appId === "opencode") {
-          // OpenCode (OMO): 凭据嵌在 options.{baseURL, apiKey}（SDK options 对象）
+        } else if (
+          appId === "opencode" ||
+          appId === "dsh" ||
+          appId === "mcode" ||
+          appId === "zcode"
+        ) {
+          // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
@@ -292,20 +412,83 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   };
 
   const providerCredentials = getProviderCredentials();
+  const balanceProvider = detectBalanceProvider(providerCredentials.baseUrl);
+  const isBoundCodexOfficial =
+    resolveCodexOfficialIdentity(appId, provider) === "managed_account";
   const isOfficialSubscription = isOfficialSubscriptionProvider(
     provider,
     appId,
   );
+  // Copilot CLI 官方卡：只有 Copilot Premium 额度一种查询；没设置过时，绑了授权中心账号的卡
+  // 默认打开（和卡片上的显示一致）。
+  const isCopilotCliOfficial =
+    appId === "copilot" && !isCopilotByok(provider.settingsConfig);
+  const copilotBoundAccountId = resolveManagedAccountId(
+    provider.meta,
+    PROVIDER_TYPES.GITHUB_COPILOT,
+  );
+  // 绑了授权中心账号的 Claude 官方卡：额度按这个号查（同 ProviderCard 的 claudeBoundAccountId）
+  const claudeBoundAccountId =
+    appId === "claude" && isOfficialSubscription
+      ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
+        null
+      : null;
+  // 绑了授权中心 xAI 账号的 Grok 官方卡：额度按这个号查（同 ProviderCard 的 grokBoundAccountId）
+  const grokBoundAccountId =
+    appId === "grokbuild" && isOfficialSubscription
+      ? resolveManagedAccountId(
+          provider.meta,
+          PROVIDER_TYPES.XAI_OAUTH,
+        )?.trim() || null
+      : null;
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
+  // 不论绑没绑号都默认开
+  const defaultsToEnabled =
+    isBoundCodexOfficial ||
+    Boolean(claudeBoundAccountId) ||
+    Boolean(grokBoundAccountId) ||
+    (appId === "agy" && isOfficialSubscription);
+
+  // Antigravity 官方额度查询需冷启 agy（~7–10s），默认 0 禁用定时轮询，
+  // 与 ProviderCard 默认值对齐，避免打开弹窗直接保存后开启 5 分钟后台轮询
+  const isInitialAgyOfficialSubscription =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      provider.meta?.usage_script?.templateType ===
+        TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION);
+  const initialDefaultAutoQueryInterval = isInitialAgyOfficialSubscription
+    ? 0
+    : 5;
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
+    if (isCopilotCliOfficial) {
+      return createUsageScript({
+        ...(savedScript ? createUsageScript(savedScript) : {}),
+        templateType: TEMPLATE_TYPES.GITHUB_COPILOT,
+        enabled: savedScript?.enabled ?? Boolean(copilotBoundAccountId),
+      });
+    }
     if (savedScript) {
-      const normalizedScript = createUsageScript(savedScript);
+      const explicitInterval =
+        savedScript.autoQueryInterval ?? savedScript.autoIntervalMinutes;
+      const normalizedScript = createUsageScript({
+        ...savedScript,
+        ...(isInitialAgyOfficialSubscription
+          ? {
+              autoQueryInterval:
+                explicitInterval ?? initialDefaultAutoQueryInterval,
+            }
+          : {}),
+      });
       if (
         isOfficialSubscription &&
         normalizedScript.templateType !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
       ) {
-        return createUsageScript();
+        return createUsageScript({
+          enabled: defaultsToEnabled ? normalizedScript.enabled : false,
+          autoQueryInterval: initialDefaultAutoQueryInterval,
+        });
       }
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
       if (
@@ -331,7 +514,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     }
 
     if (isOfficialSubscription) {
-      return createUsageScript();
+      return createUsageScript({
+        enabled: defaultsToEnabled,
+        autoQueryInterval: initialDefaultAutoQueryInterval,
+      });
     }
 
     return createUsageScript({
@@ -400,7 +586,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     () => {
       const existingScript = provider.meta?.usage_script;
       // Copilot 供应商默认使用 Copilot 模板
-      if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
+      if (
+        isCopilotCliOfficial ||
+        provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT
+      ) {
         return TEMPLATE_TYPES.GITHUB_COPILOT;
       }
       // 优先使用保存的 templateType
@@ -411,7 +600,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ) {
         return existingScript.templateType as string;
       }
-      // 官方 CLI/OAuth 供应商默认使用官方订阅额度模板，但开关默认关闭
+      // 官方 CLI/OAuth 供应商默认使用官方订阅额度模板；开关默认关，绑了账号的默认开
       if (isOfficialSubscription) {
         return TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
       }
@@ -437,6 +626,34 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  const defaultAutoQueryInterval =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION)
+      ? 0
+      : 5;
+
+  // MiniMax 按量付费：查的是余额，要另填 Admin Key（存 accessToken）。套餐模板下只有
+  // 按量 Key 走这条，与后端 query_coding_plan 的分流一致。
+  const isMinimax = balanceProvider?.id === "minimax";
+  const usesMinimaxAdminKey =
+    isMinimax &&
+    (selectedTemplate === TEMPLATE_TYPES.BALANCE ||
+      (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
+        script.codingPlanProvider === "minimax" &&
+        isMinimaxPaygKey(providerCredentials.apiKey)));
+  const minimaxAdminKeyUrl = /minimax\.io/i.test(
+    providerCredentials.baseUrl ?? "",
+  )
+    ? MINIMAX_ADMIN_KEY_URL_EN
+    : MINIMAX_ADMIN_KEY_URL_CN;
+
+  // 脚本说明默认收起，只有「自定义」模板（要自己从头写）默认展开；手动点过之后以手动为准
+  const [scriptHelpToggled, setScriptHelpToggled] = useState<boolean | null>(
+    null,
+  );
+  const scriptHelpOpen =
+    scriptHelpToggled ?? selectedTemplate === TEMPLATE_TYPES.CUSTOM;
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -474,18 +691,21 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
+    // 点击保存按钮时（如 macOS WKWebView 未先触发 input onBlur），同样做一次数值归整，
+    // 防止空字符串/小数/负数/超上限值透传给后端 Option<u64> 导致反序列化失败。
+    const rawInterval = script.autoQueryInterval ?? script.autoIntervalMinutes;
+    const normalizedInterval =
+      rawInterval == null
+        ? defaultAutoQueryInterval
+        : validateAndClampInterval(String(rawInterval));
+    const normalizedTimeout =
+      script.timeout == null ? 10 : validateTimeout(String(script.timeout));
     // 保存时记录当前选择的模板类型
     const scriptWithTemplate = {
       ...script,
-      templateType: selectedTemplate as
-        | "custom"
-        | "general"
-        | "newapi"
-        | "github_copilot"
-        | "token_plan"
-        | "balance"
-        | "official_subscription"
-        | undefined,
+      timeout: normalizedTimeout,
+      autoQueryInterval: normalizedInterval,
+      templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
     onSave(scriptWithTemplate);
     onClose();
@@ -497,16 +717,40 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
       if (selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
         const { subscriptionApi } = await import("@/lib/api/subscription");
-        const quota = await subscriptionApi.getQuota(appId);
+        const accountId = isBoundCodexOfficial
+          ? (resolveManagedAccountId(
+              provider.meta,
+              PROVIDER_TYPES.CODEX_OAUTH,
+            ) ?? null)
+          : null;
+        const quota = isBoundCodexOfficial
+          ? await subscriptionApi.getCodexOauthQuota(accountId)
+          : claudeBoundAccountId
+            ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
+            : grokBoundAccountId
+              ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
+              : await subscriptionApi.getQuota(
+                  appId,
+                  appId === "agy" ? { force: true } : undefined,
+                );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
-            .join(", ");
+            .join(",");
           toast.success(`${t("usageScript.testSuccess")}${summary}`, {
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["subscription", "quota", appId], quota);
+          queryClient.setQueryData(
+            isBoundCodexOfficial
+              ? ["codex_oauth", "quota", accountId ?? "default"]
+              : claudeBoundAccountId
+                ? ["claude_official", "quota", claudeBoundAccountId]
+                : grokBoundAccountId
+                  ? ["xai_oauth", "quota", grokBoundAccountId]
+                  : ["subscription", "quota", appId],
+            quota,
+          );
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${quota.error || t("endpointTest.noResult")}`,
@@ -516,12 +760,24 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
 
+      const scriptKey = providerUsageKeys.script(provider.id, appId);
+
       // 官方余额查询模板使用专用 API
-      if (selectedTemplate === TEMPLATE_TYPES.BALANCE) {
+      if (selectedTemplate === TEMPLATE_TYPES.BALANCE || usesMinimaxAdminKey) {
         const baseUrl = providerCredentials.baseUrl ?? "";
-        const apiKey = providerCredentials.apiKey ?? "";
+        const apiKey = usesMinimaxAdminKey
+          ? (script.accessToken?.trim() ?? "")
+          : (providerCredentials.apiKey ?? "");
+        if (usesMinimaxAdminKey && !apiKey) {
+          toast.error(t("usageScript.minimaxAdminKeyHint"), { duration: 5000 });
+          return;
+        }
         const { subscriptionApi } = await import("@/lib/api/subscription");
-        const result = await subscriptionApi.getBalance(baseUrl, apiKey);
+        const result = await subscriptionApi.getBalance(
+          baseUrl,
+          apiKey,
+          providerProxyUrl,
+        );
         if (result.success && result.data && result.data.length > 0) {
           const summary = result.data
             .map((d) =>
@@ -531,12 +787,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 used: t("usage.used"),
               }),
             )
-            .join(", ");
+            .join(",");
           toast.success(`${t("usageScript.testSuccess")}${summary}`, {
             duration: 3000,
             closeButton: true,
           });
-          queryClient.setQueryData(["usage", provider.id, appId], result);
+          queryClient.setQueryData(scriptKey, result);
         } else {
           toast.error(
             `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -552,6 +808,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         // 另用账号 AK/SK 签名查询控制面用量。
         const isZenMux = script.codingPlanProvider === "zenmux";
         const isVolcengine = script.codingPlanProvider === "volcengine";
+        const isZhipuTeam = script.codingPlanProvider === "zhipu_team";
         const baseUrl = isZenMux
           ? (script.baseUrl ?? "")
           : (providerCredentials.baseUrl ?? "");
@@ -564,11 +821,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey,
           isVolcengine ? script.accessKeyId : undefined,
           isVolcengine ? script.secretAccessKey : undefined,
+          isZhipuTeam ? script.codingPlanProvider : undefined,
+          isZhipuTeam ? script.teamOrganizationId : undefined,
+          isZhipuTeam ? script.teamProjectId : undefined,
+          providerProxyUrl,
         );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
-            .join(", ");
+            .join(",");
           toast.success(`${t("usageScript.testSuccess")}${summary}`, {
             duration: 3000,
             closeButton: true,
@@ -576,12 +837,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,
             unit: "%",
           }));
-          queryClient.setQueryData(["usage", provider.id, appId], {
+          queryClient.setQueryData(scriptKey, {
             success: true,
             data: usageData,
           });
@@ -596,33 +859,36 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
       // Copilot 模板使用专用 API
       if (selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT) {
-        const accountId = resolveManagedAccountId(
-          provider.meta,
-          PROVIDER_TYPES.GITHUB_COPILOT,
-        );
+        let accountId = copilotBoundAccountId;
+        if (isCopilotCliOfficial && !accountId) {
+          // 没绑账号的 Copilot CLI 官方卡跟着 CLI 当前登录的账号查，和卡片一致。
+          const signedIn = await copilotCliSignedInAccount();
+          if (!signedIn?.accountId) {
+            toast.error(
+              signedIn
+                ? t("copilot.quota.accountNotInAuthCenter", {
+                    login: signedIn.login,
+                  })
+                : t("copilot.quota.notSignedIn"),
+              { duration: 5000 },
+            );
+            return;
+          }
+          accountId = signedIn.accountId;
+        }
         const usage = accountId
           ? await copilotGetUsageForAccount(accountId)
           : await copilotGetUsage();
         const premium = usage.quota_snapshots.premium_interactions;
-        const used = premium.entitlement - premium.remaining;
         const summary = `[${usage.copilot_plan}] ${t("usage.remaining")} ${premium.remaining}/${premium.entitlement} (${t("usageScript.resetDate")}: ${usage.quota_reset_date})`;
         toast.success(`${t("usageScript.testSuccess")}${summary}`, {
           duration: 3000,
           closeButton: true,
         });
-        // 更新缓存
-        queryClient.setQueryData(["usage", provider.id, appId], {
-          success: true,
-          data: [
-            {
-              planName: usage.copilot_plan,
-              remaining: premium.remaining,
-              total: premium.entitlement,
-              used: used,
-              unit: t("usageScript.premiumRequests"),
-            },
-          ],
-        });
+        queryClient.setQueryData(
+          copilotQuotaQueryKey(accountId),
+          toCopilotQuota(usage),
+        );
         return;
       }
 
@@ -635,7 +901,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         script.baseUrl,
         script.accessToken,
         script.userId,
-        selectedTemplate as "custom" | "general" | "newapi" | undefined,
+        (selectedTemplate ?? undefined) as TemplateType | undefined,
       );
       if (result.success && result.data && result.data.length > 0) {
         const summary = result.data
@@ -646,14 +912,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               used: t("usage.used"),
             }),
           )
-          .join(", ");
+          .join(",");
         toast.success(`${t("usageScript.testSuccess")}${summary}`, {
           duration: 3000,
           closeButton: true,
         });
 
         // 🔧 测试成功后，更新主界面列表的用量查询缓存
-        queryClient.setQueryData(["usage", provider.id, appId], result);
+        queryClient.setQueryData(scriptKey, result);
       } else {
         toast.error(
           `${t("usageScript.testFailed")}: ${result.error || t("endpointTest.noResult")}`,
@@ -663,8 +929,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         );
       }
     } catch (error: any) {
+      // 后端命令 Err(String) 时 invoke 以裸字符串 reject（如瞬时网络失败），
+      // 直接读 .message 会得到 undefined。
       toast.error(
-        `${t("usageScript.testFailed")}: ${error?.message || t("common.unknown")}`,
+        `${t("usageScript.testFailed")}: ${extractErrorMessage(error) || t("common.unknown")}`,
         {
           duration: 5000,
         },
@@ -714,7 +982,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           accessToken: undefined,
           userId: undefined,
         });
-      } else if (presetName === TEMPLATE_TYPES.GENERAL) {
+      } else if (
+        presetName === TEMPLATE_TYPES.GENERAL ||
+        presetName === TEMPLATE_TYPES.SUB2API
+      ) {
         setScript({
           ...script,
           code: preset,
@@ -743,18 +1014,24 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           providerCredentials.baseUrl,
         );
         const provider = script.codingPlanProvider || autoDetected || "kimi";
-        // ZenMux 保留手填 baseUrl/apiKey；火山保留账号 AK/SK；其余清除。
+        // ZenMux 保留手填 baseUrl/apiKey；火山保留账号 AK/SK；智谱团队保留组织/项目 ID；其余清除。
         const isZenMux = provider === "zenmux";
         const isVolcengine = provider === "volcengine";
+        const isZhipuTeam = provider === "zhipu_team";
         setScript({
           ...script,
           code: "",
           apiKey: isZenMux ? script.apiKey : undefined,
           baseUrl: isZenMux ? script.baseUrl : undefined,
-          accessToken: undefined,
+          // 在套餐 / 余额两个模板之间来回切，不丢已填的 MiniMax Admin Key
+          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
           userId: undefined,
           accessKeyId: isVolcengine ? script.accessKeyId : undefined,
           secretAccessKey: isVolcengine ? script.secretAccessKey : undefined,
+          teamOrganizationId: isZhipuTeam
+            ? script.teamOrganizationId
+            : undefined,
+          teamProjectId: isZhipuTeam ? script.teamProjectId : undefined,
           codingPlanProvider: provider,
         });
       } else if (presetName === TEMPLATE_TYPES.BALANCE) {
@@ -764,7 +1041,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           code: "",
           apiKey: undefined,
           baseUrl: undefined,
-          accessToken: undefined,
+          accessToken: usesMinimaxAdminKey ? script.accessToken : undefined,
           userId: undefined,
         });
       } else if (presetName === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
@@ -784,6 +1061,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
   const shouldShowCredentialsConfig =
     selectedTemplate === TEMPLATE_TYPES.GENERAL ||
+    selectedTemplate === TEMPLATE_TYPES.SUB2API ||
     selectedTemplate === TEMPLATE_TYPES.NEW_API ||
     (selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
       script.codingPlanProvider === "zenmux");
@@ -808,7 +1086,6 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             !script.enabled ||
             NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "")
           }
-          title={t("usageScript.format")}
         >
           <Wand2 size={14} className="mr-1" />
           {t("usageScript.format")}
@@ -819,14 +1096,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         <Button
           variant="outline"
           onClick={onClose}
-          className="border-border/20 hover:bg-accent hover:text-accent-foreground"
+          className="border-border/20 hover:bg-subtle hover:text-accent-foreground"
         >
           {t("common.cancel")}
         </Button>
-        <Button
-          onClick={handleSave}
-          className="bg-primary text-primary-foreground hover:bg-primary/90"
-        >
+        <Button onClick={handleSave}>
           <Save size={16} className="mr-2" />
           {t("usageScript.saveConfig")}
         </Button>
@@ -837,12 +1111,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   return (
     <FullScreenPanel
       isOpen={isOpen}
+      trackUnsavedChanges
       title={`${t("usageScript.title")} - ${provider.name}`}
       onClose={onClose}
       footer={footer}
     >
       <div className="glass rounded-xl border border-white/10 px-6 py-4 flex items-center justify-between gap-4">
-        <p className="text-base font-medium leading-none text-foreground">
+        <p className="text-base font-medium leading-none text-fg-1">
           {t("usageScript.enableUsageQuery")}
         </p>
         <Switch
@@ -863,6 +1138,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               {Object.keys(PRESET_TEMPLATES)
                 .filter((name) => {
                   const isCopilotProvider =
+                    isCopilotCliOfficial ||
                     provider.meta?.providerType === "github_copilot";
                   // Copilot 供应商只显示 copilot 模板
                   if (isCopilotProvider) {
@@ -890,7 +1166,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                         "rounded-lg border",
                         isSelected
                           ? "shadow-sm"
-                          : "bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                          : "bg-surface text-fg-2 hover:bg-subtle hover:text-accent-foreground",
                       )}
                       onClick={() => handleUsePreset(name)}
                     >
@@ -903,22 +1179,22 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {/* 自定义模式：变量提示和具体值 */}
             {selectedTemplate === TEMPLATE_TYPES.CUSTOM && (
               <div className="space-y-2 border-t border-white/10 pt-3">
-                <h4 className="text-sm font-medium text-foreground">
+                <h4 className="text-sm font-medium text-fg-1">
                   {t("usageScript.supportedVariables")}
                 </h4>
                 <div className="space-y-1 text-xs">
                   {/* baseUrl */}
                   <div className="flex items-center gap-2 py-1">
-                    <code className="text-emerald-500 dark:text-emerald-400 font-mono shrink-0">
+                    <code className="text-success-text font-mono shrink-0">
                       {"{{baseUrl}}"}
                     </code>
-                    <span className="text-muted-foreground/50">=</span>
+                    <span className="text-fg-3">=</span>
                     {effectiveScriptCredentials.baseUrl ? (
-                      <code className="text-foreground/70 break-all font-mono">
+                      <code className="text-fg-1 break-all font-mono">
                         {effectiveScriptCredentials.baseUrl}
                       </code>
                     ) : (
-                      <span className="text-muted-foreground/50 italic">
+                      <span className="text-fg-3 italic">
                         {t("common.notSet") || "未设置"}
                       </span>
                     )}
@@ -926,25 +1202,23 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
                   {/* apiKey */}
                   <div className="flex items-center gap-2 py-1">
-                    <code className="text-emerald-500 dark:text-emerald-400 font-mono shrink-0">
+                    <code className="text-success-text font-mono shrink-0">
                       {"{{apiKey}}"}
                     </code>
-                    <span className="text-muted-foreground/50">=</span>
+                    <span className="text-fg-3">=</span>
                     {effectiveScriptCredentials.apiKey ? (
                       <>
                         {showApiKey ? (
-                          <code className="text-foreground/70 break-all font-mono">
+                          <code className="text-fg-1 break-all font-mono">
                             {effectiveScriptCredentials.apiKey}
                           </code>
                         ) : (
-                          <code className="text-foreground/70 font-mono">
-                            ••••••••
-                          </code>
+                          <code className="text-fg-1 font-mono">••••••••</code>
                         )}
                         <button
                           type="button"
                           onClick={() => setShowApiKey(!showApiKey)}
-                          className="text-muted-foreground hover:text-foreground transition-colors ml-1"
+                          className="text-fg-2 hover:text-fg-1 transition-colors ml-1"
                           aria-label={
                             showApiKey
                               ? t("apiKeyInput.hide")
@@ -959,7 +1233,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                         </button>
                       </>
                     ) : (
-                      <span className="text-muted-foreground/50 italic">
+                      <span className="text-fg-3 italic">
                         {t("common.notSet") || "未设置"}
                       </span>
                     )}
@@ -971,7 +1245,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {/* Copilot 模式：自动认证提示 */}
             {selectedTemplate === TEMPLATE_TYPES.GITHUB_COPILOT && (
               <div className="space-y-2 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-fg-2">
                   {t("usageScript.copilotAutoAuth")}
                 </p>
               </div>
@@ -980,20 +1254,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {/* 官方余额查询模式：自动提示 */}
             {selectedTemplate === TEMPLATE_TYPES.BALANCE && (
               <div className="space-y-3 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
-                  {t("usageScript.balanceHint")}
-                </p>
+                {!usesMinimaxAdminKey && (
+                  <p className="text-sm text-fg-2">
+                    {t("usageScript.balanceHint")}
+                  </p>
+                )}
                 <div className="flex gap-2 flex-wrap">
-                  {BALANCE_PROVIDERS.filter((bp) =>
-                    bp.pattern.test(providerCredentials.baseUrl || ""),
-                  ).map((bp) => (
-                    <span
-                      key={bp.id}
-                      className="inline-flex items-center px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-medium"
-                    >
-                      {bp.label}
+                  {balanceProvider && (
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-medium">
+                      {balanceProvider.label}
                     </span>
-                  ))}
+                  )}
                 </div>
               </div>
             )}
@@ -1001,8 +1272,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {/* 官方订阅额度模式：自动提示 */}
             {selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION && (
               <div className="space-y-2 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
-                  {t("usageScript.officialSubscriptionHint")}
+                <p className="text-sm text-fg-2">
+                  {appId === "agy"
+                    ? t("usageScript.officialSubscriptionHintAgy")
+                    : t("usageScript.officialSubscriptionHint")}
                 </p>
               </div>
             )}
@@ -1010,9 +1283,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {/* Coding Plan 模式：供应商选择 */}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN && (
               <div className="space-y-3 border-t border-white/10 pt-3">
-                <p className="text-sm text-muted-foreground">
-                  {t("usageScript.tokenPlanHint")}
-                </p>
+                {!usesMinimaxAdminKey && (
+                  <p className="text-sm text-fg-2">
+                    {t("usageScript.tokenPlanHint")}
+                  </p>
+                )}
                 <div className="flex gap-2 flex-wrap">
                   {CODING_PLAN_PROVIDERS.map((cp) => (
                     <Button
@@ -1028,7 +1303,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                         "rounded-lg border",
                         script.codingPlanProvider === cp.id
                           ? "shadow-sm"
-                          : "bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                          : "bg-surface text-fg-2 hover:bg-subtle hover:text-accent-foreground",
                       )}
                       onClick={() =>
                         setScript({
@@ -1048,21 +1323,26 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {shouldShowCredentialsConfig && (
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
-                  <h4 className="text-sm font-medium text-foreground">
+                  <h4 className="text-sm font-medium text-fg-1">
                     {t("usageScript.credentialsConfig")}
                   </h4>
-                  <p className="text-xs text-muted-foreground">
-                    {t("usageScript.credentialsHint")}
-                  </p>
+                  {/* 通用 / Sub2API 的输入框占位符已经写了「留空则使用供应商的…」 */}
+                  {selectedTemplate !== TEMPLATE_TYPES.GENERAL &&
+                    selectedTemplate !== TEMPLATE_TYPES.SUB2API && (
+                      <p className="text-xs text-fg-2">
+                        {t("usageScript.credentialsHint")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
-                  {selectedTemplate === TEMPLATE_TYPES.GENERAL && (
+                  {(selectedTemplate === TEMPLATE_TYPES.GENERAL ||
+                    selectedTemplate === TEMPLATE_TYPES.SUB2API) && (
                     <>
                       <div className="space-y-2">
                         <Label htmlFor="usage-api-key">
-                          API Key{" "}
-                          <span className="text-xs text-muted-foreground font-normal">
+                          API Key{""}
+                          <span className="text-xs text-fg-2 font-normal">
                             ({t("usageScript.optional")})
                           </span>
                         </Label>
@@ -1082,7 +1362,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                             <button
                               type="button"
                               onClick={() => setShowApiKey(!showApiKey)}
-                              className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
+                              className="absolute inset-y-0 right-0 flex items-center pr-3 text-fg-2 hover:text-fg-1 transition-colors"
                               aria-label={
                                 showApiKey
                                   ? t("apiKeyInput.hide")
@@ -1101,8 +1381,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
                       <div className="space-y-2">
                         <Label htmlFor="usage-base-url">
-                          {t("usageScript.baseUrl")}{" "}
-                          <span className="text-xs text-muted-foreground font-normal">
+                          {t("usageScript.baseUrl")}
+                          {""}
+                          <span className="text-xs text-fg-2 font-normal">
                             ({t("usageScript.optional")})
                           </span>
                         </Label>
@@ -1167,7 +1448,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                               onClick={() =>
                                 setShowAccessToken(!showAccessToken)
                               }
-                              className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
+                              className="absolute inset-y-0 right-0 flex items-center pr-3 text-fg-2 hover:text-fg-1 transition-colors"
                               aria-label={
                                 showAccessToken
                                   ? t("apiKeyInput.hide")
@@ -1217,7 +1498,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                             onChange={(e) =>
                               setScript({ ...script, baseUrl: e.target.value })
                             }
-                            placeholder="https://api.zenmux.com/v1/..."
+                            placeholder="https://zenmux.ai/api/v1/..."
                             autoComplete="off"
                             className="border-white/10"
                           />
@@ -1244,7 +1525,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setShowApiKey(!showApiKey)}
-                                className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
+                                className="absolute inset-y-0 right-0 flex items-center pr-3 text-fg-2 hover:text-fg-1 transition-colors"
                                 aria-label={
                                   showApiKey
                                     ? t("apiKeyInput.hide")
@@ -1271,20 +1552,21 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               script.codingPlanProvider === "volcengine" && (
                 <div className="space-y-4">
                   <div>
-                    <h4 className="text-sm font-medium text-foreground">
+                    <h4 className="text-sm font-medium text-fg-1">
                       {t("usageScript.credentialsConfig")}
                     </h4>
-                    <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                    <p className="text-xs text-fg-2 mt-1 leading-relaxed">
                       {t("usageScript.volcengineAkSkHint")}
                     </p>
-                    <p className="text-xs text-muted-foreground mt-1.5">
-                      {t("usageScript.volcengineKeyConsoleLink")}{" "}
+                    <p className="text-xs text-fg-2 mt-1.5">
+                      {t("usageScript.volcengineKeyConsoleLink")}
+                      {""}
                       <button
                         type="button"
                         onClick={() =>
                           settingsApi.openExternal(VOLCENGINE_KEY_CONSOLE_URL)
                         }
-                        className="inline-flex items-center gap-1 text-blue-400 dark:text-blue-500 hover:text-blue-500 dark:hover:text-blue-400 transition-colors break-all align-baseline underline-offset-2 hover:underline"
+                        className="inline-flex items-center gap-1 text-fg-1 hover:text-fg-1 transition-colors break-all align-baseline underline-offset-2 hover:underline"
                       >
                         {VOLCENGINE_KEY_CONSOLE_URL}
                         <ExternalLink size={12} className="shrink-0" />
@@ -1336,7 +1618,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowApiKey(!showApiKey)}
-                            className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
+                            className="absolute inset-y-0 right-0 flex items-center pr-3 text-fg-2 hover:text-fg-1 transition-colors"
                             aria-label={
                               showApiKey
                                 ? t("apiKeyInput.hide")
@@ -1351,6 +1633,143 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                           </button>
                         )}
                       </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            {/* MiniMax 按量付费：余额接口只认 Admin Key */}
+            {usesMinimaxAdminKey && (
+              <div className="space-y-4">
+                <div>
+                  <h4 className="text-sm font-medium text-fg-1">
+                    {t("usageScript.credentialsConfig")}
+                  </h4>
+                  <p className="text-xs text-fg-2 mt-1 leading-relaxed">
+                    {t("usageScript.minimaxAdminKeyHint")}
+                  </p>
+                  <p className="text-xs text-fg-2 mt-1.5">
+                    {t("usageScript.volcengineKeyConsoleLink")}{" "}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        settingsApi.openExternal(minimaxAdminKeyUrl)
+                      }
+                      className="inline-flex items-center gap-1 text-fg-1 hover:text-fg-1 transition-colors break-all align-baseline underline-offset-2 hover:underline"
+                    >
+                      {minimaxAdminKeyUrl}
+                      <ExternalLink size={12} className="shrink-0" />
+                    </button>
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="usage-minimax-admin-key">
+                    Admin Key{" "}
+                    <span className="text-xs text-fg-2 font-normal">
+                      ({t("usageScript.optional")})
+                    </span>
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="usage-minimax-admin-key"
+                      type={showAccessToken ? "text" : "password"}
+                      value={script.accessToken || ""}
+                      onChange={(e) =>
+                        setScript({ ...script, accessToken: e.target.value })
+                      }
+                      autoComplete="off"
+                      className="border-white/10"
+                    />
+                    {script.accessToken && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAccessToken(!showAccessToken)}
+                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-fg-2 hover:text-fg-1 transition-colors"
+                        aria-label={
+                          showAccessToken
+                            ? t("apiKeyInput.hide")
+                            : t("apiKeyInput.show")
+                        }
+                      >
+                        {showAccessToken ? (
+                          <EyeOff size={16} />
+                        ) : (
+                          <Eye size={16} />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 智谱团队套餐：需组织 ID + 项目 ID（api_key 沿用供应商推理凭据） */}
+            {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
+              script.codingPlanProvider === "zhipu_team" && (
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-sm font-medium text-fg-1">
+                      {t("usageScript.credentialsConfig")}
+                    </h4>
+                    <p className="text-xs text-fg-2 mt-1 leading-relaxed">
+                      {t("usageScript.zhipuTeamHint")}
+                    </p>
+                    <p className="text-xs text-fg-2 mt-1.5">
+                      {t("usageScript.zhipuTeamConsoleLink")}
+                      {""}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          settingsApi.openExternal(ZHIPU_TEAM_USAGE_URL)
+                        }
+                        className="inline-flex items-center gap-1 text-fg-1 hover:text-fg-1 transition-colors break-all align-baseline underline-offset-2 hover:underline"
+                      >
+                        {ZHIPU_TEAM_USAGE_URL}
+                        <ExternalLink size={12} className="shrink-0" />
+                      </button>
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="usage-zhipu-team-org">
+                        {t("usageScript.organizationId")}
+                      </Label>
+                      <Input
+                        id="usage-zhipu-team-org"
+                        type="text"
+                        value={script.teamOrganizationId || ""}
+                        onChange={(e) =>
+                          setScript({
+                            ...script,
+                            teamOrganizationId: e.target.value,
+                          })
+                        }
+                        placeholder={t("usageScript.organizationIdPlaceholder")}
+                        autoComplete="off"
+                        className="border-white/10"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="usage-zhipu-team-project">
+                        {t("usageScript.projectId")}
+                      </Label>
+                      <Input
+                        id="usage-zhipu-team-project"
+                        type="text"
+                        value={script.teamProjectId || ""}
+                        onChange={(e) =>
+                          setScript({
+                            ...script,
+                            teamProjectId: e.target.value,
+                          })
+                        }
+                        placeholder={t("usageScript.projectIdPlaceholder")}
+                        autoComplete="off"
+                        className="border-white/10"
+                      />
                     </div>
                   </div>
                 </div>
@@ -1398,7 +1817,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   min={0}
                   max={1440}
                   value={
-                    script.autoQueryInterval ?? script.autoIntervalMinutes ?? 5
+                    script.autoQueryInterval ??
+                    script.autoIntervalMinutes ??
+                    defaultAutoQueryInterval
                   }
                   onChange={(e) =>
                     setScript({
@@ -1430,7 +1851,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 <Label className="text-base font-medium">
                   {t("usageScript.extractorCode")}
                 </Label>
-                <div className="text-xs text-muted-foreground">
+                <div className="text-xs text-fg-2">
                   {t("usageScript.extractorHint")}
                 </div>
               </div>
@@ -1450,14 +1871,30 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
           {/* 帮助信息 - 专用模板不需要 */}
           {!NATIVE_USAGE_TEMPLATES.has(selectedTemplate || "") && (
-            <div className="glass rounded-xl border border-white/10 p-6 text-sm text-foreground/90">
-              <h4 className="font-medium mb-2">
-                {t("usageScript.scriptHelp")}
-              </h4>
-              <div className="space-y-3 text-xs">
+            <Collapsible
+              open={scriptHelpOpen}
+              onOpenChange={setScriptHelpToggled}
+              className="glass rounded-xl border border-white/10 px-6 py-3 text-sm text-fg-1"
+            >
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  variant={null}
+                  size="sm"
+                  className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                >
+                  {scriptHelpOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  {t("usageScript.scriptHelp")}
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-3 pb-3 pt-2 text-xs">
                 <div>
                   <strong>{t("usageScript.configFormat")}</strong>
-                  <pre className="mt-1 p-2 bg-black/20 text-foreground rounded border border-white/10 text-[10px] overflow-x-auto">
+                  <pre className="mt-1 p-2 bg-black/20 text-fg-1 rounded border border-white/10 text-badge overflow-x-auto">
                     {`({
   request: {
     url: "{{baseUrl}}/api/usage",
@@ -1492,7 +1929,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   </ul>
                 </div>
 
-                <div className="text-muted-foreground">
+                <div className="text-fg-2">
                   <strong>{t("usageScript.tips")}</strong>
                   <ul className="mt-1 space-y-0.5 ml-2">
                     <li>
@@ -1505,8 +1942,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                     <li>{t("usageScript.tip3")}</li>
                   </ul>
                 </div>
-              </div>
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
           )}
         </div>
       )}

@@ -11,8 +11,10 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { HelpTip } from "@/components/ui/help-tip";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
@@ -26,7 +28,7 @@ import {
   FormItem,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -35,13 +37,28 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { BasicFormFields } from "./BasicFormFields";
+import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
+import { CustomUserAgentField } from "./CustomUserAgentField";
+import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
+import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  toUpstreamStreamModeChoice,
+  upstreamStreamModeMeta,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
+import { XaiOAuthSection } from "./XaiOAuthSection";
+import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
+import { FullUrlToggle } from "./shared/FullUrlToggle";
 import { ModelDropdown } from "./shared/ModelDropdown";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
+import { useApiKeyLink } from "./hooks/useApiKeyLink";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type {
   ClaudeApiFormat,
@@ -57,15 +74,49 @@ import {
   type ClaudeDesktopRoleId,
 } from "@/config/claudeDesktopProviderPresets";
 import {
+  fetchCodexOauthModels,
+  claudeModelFetchApiFormat,
   fetchModelsForConfig,
+  fetchXaiOauthModels,
+  modelFetchRequestHeaders,
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
+import {
+  copilotGetModels,
+  copilotGetModelsForAccount,
+} from "@/lib/api/copilot";
+import { copilotFetchedModels } from "@/lib/copilot-model-options";
 import {
   providersApi,
   type ClaudeDesktopDefaultRoute,
 } from "@/lib/api/providers";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  buildLocalProxyRequestOverrides,
+  formatRequestOverrideObject,
+} from "@/lib/requestOverrides";
+import type { ManagedAuthProvider } from "@/lib/api";
+import {
+  useCopilotAuth,
+  useCodexOauth,
+  useFormIssues,
+  useXaiOauth,
+} from "./hooks";
+import {
+  NAME_FIELD,
+  apiKeyIssues,
+  nameIssues,
+  routeOptionIssues,
+  urlIssues,
+  type FormIssue,
+} from "./helpers/formIssues";
+import { isOAuthProviderType } from "@/config/constants";
+import {
+  ClaudeReasoningEffortField,
+  toClaudeReasoningEffortChoice,
+  type ClaudeReasoningEffortChoice,
+} from "./ClaudeReasoningEffortField";
 
 export type ClaudeDesktopProviderFormValues = ProviderFormData & {
   presetId?: string;
@@ -100,6 +151,7 @@ export interface ClaudeDesktopProviderFormProps {
     iconColor?: string;
   };
   showButtons?: boolean;
+  onManageAuthAccounts?: (target: ManagedAuthProvider) => void;
 }
 
 type RouteRow = {
@@ -111,6 +163,10 @@ type RouteRow = {
 };
 
 type RouteRowValues = Omit<RouteRow, "rowId">;
+
+const MODEL_MODE_FIELD = "claude-desktop-model-mode";
+const BILLING_MULTIPLIER_FIELD = "claude-desktop-billing-multiplier";
+const routeField = (row: RouteRow) => `claude-desktop-route-${row.rowId}`;
 type RouteRole = ClaudeDesktopRoleId;
 
 const CLAUDE_ROUTE_PREFIX = "claude-";
@@ -252,13 +308,22 @@ export function ClaudeDesktopProviderForm({
   onSubmittingChange,
   initialData,
   showButtons = true,
+  onManageAuthAccounts,
 }: ClaudeDesktopProviderFormProps) {
   const { t } = useTranslation();
-  const initialMode = initialData?.meta?.claudeDesktopMode ?? "direct";
+  const initialMode = isOAuthProviderType(initialData?.meta?.providerType)
+    ? "proxy"
+    : (initialData?.meta?.claudeDesktopMode ?? "direct");
   const [mode, setMode] = useState<"direct" | "proxy">(initialMode);
-  const needsModelMapping = mode === "proxy";
   const [apiFormat, setApiFormat] = useState<ClaudeApiFormat>(
     initialData?.meta?.apiFormat ?? "anthropic",
+  );
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ClaudeReasoningEffortChoice>(() =>
+      toClaudeReasoningEffortChoice(initialData?.meta?.claudeReasoningEffort),
+    );
+  const [isFullUrl, setIsFullUrl] = useState(
+    initialData?.meta?.isFullUrl ?? false,
   );
   const [baseUrl, setBaseUrl] = useState(
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
@@ -272,14 +337,55 @@ export function ClaudeDesktopProviderForm({
       ? "ANTHROPIC_API_KEY"
       : "ANTHROPIC_AUTH_TOKEN",
   );
+  const [customUserAgent, setCustomUserAgent] = useState(
+    initialData?.meta?.customUserAgent ?? "",
+  );
+  // 路由模式下的请求按它计费（后端 billing_multiplier），和 Claude Code 表单同一字段
+  const [billingMultiplier, setBillingMultiplier] = useState(
+    initialData?.meta?.billingMultiplier ?? "",
+  );
+  const [peakPricing, setPeakPricing] = useState(
+    initialData?.meta?.peakPricing,
+  );
+  const [headersOverride, setHeadersOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.headers,
+    ),
+  );
+  const [bodyOverride, setBodyOverride] = useState(() =>
+    formatRequestOverrideObject(
+      initialData?.meta?.localProxyRequestOverrides?.body,
+    ),
+  );
+  const [upstreamStreamMode, setUpstreamStreamMode] =
+    useState<UpstreamStreamModeChoice>(() =>
+      toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
+    );
+  // 已经填过才默认展开
+  const [advancedExpanded, setAdvancedExpanded] = useState(
+    Boolean(
+      customUserAgent ||
+        billingMultiplier ||
+        peakPricing !== undefined ||
+        headersOverride ||
+        bodyOverride ||
+        upstreamStreamMode !== "auto",
+    ),
+  );
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "github_copilot"));
   const [selectedCodexAccountId, setSelectedCodexAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "codex_oauth"));
+  const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
+    string | null
+  >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
   const [codexFastMode, setCodexFastMode] = useState<boolean>(
     () => initialData?.meta?.codexFastMode ?? false,
+  );
+  const [proxyUrl, setProxyUrl] = useState(
+    () => initialData?.meta?.proxyUrl ?? "",
   );
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     "custom",
@@ -292,24 +398,26 @@ export function ClaudeDesktopProviderForm({
     providerType?: string;
     requiresOAuth?: boolean;
   } | null>(null);
-  const [routes, setRoutes] = useState<RouteRow[]>(() => {
+  const [directRoutes, setDirectRoutes] = useState<RouteRow[]>(() => {
     const rows = initialRouteRows(initialData?.meta?.claudeDesktopModelRoutes);
-    // proxy 模式归一化成固定三档；但初始无任何 route 时保持空数组，交给 seed
+    return initialMode === "direct" ? rows : [];
+  });
+  const [proxyRoutes, setProxyRoutes] = useState<RouteRow[]>(() => {
+    const rows = initialRouteRows(initialData?.meta?.claudeDesktopModelRoutes);
+    // proxy 模式归一化成固定四档；但初始无任何 route 时保持空数组，交给 seed
     // effect 用默认路由回填（默认 1M 声明、ANTHROPIC_MODEL 预填），避免过早
-    // normalize 成空三档把 routes.length 撑到 3、永久挡住 seed。
+    // normalize 成空四档把 routes.length 撑到 4、永久挡住 seed。
     return initialMode === "proxy" && rows.length > 0
       ? normalizeProxyRows(rows)
-      : rows;
+      : [];
   });
-  const didSeedDefaultRoutes = useRef(
-    Object.keys(initialData?.meta?.claudeDesktopModelRoutes ?? {}).length > 0,
-  );
-  const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
-  const [isFetchingModels, setIsFetchingModels] = useState(false);
-  const [directModelsExpanded, setDirectModelsExpanded] = useState(
-    initialMode === "direct" &&
+  const didSeedDefaultProxyRoutes = useRef(
+    initialMode === "proxy" &&
       Object.keys(initialData?.meta?.claudeDesktopModelRoutes ?? {}).length > 0,
   );
+
+  const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
+  const [isFetchingModels, setIsFetchingModels] = useState(false);
   const { data: defaultRoutes = [] } = useQuery({
     queryKey: ["claudeDesktopDefaultRoutes"],
     queryFn: () => providersApi.getClaudeDesktopDefaultRoutes(),
@@ -351,37 +459,137 @@ export function ClaudeDesktopProviderForm({
 
   const presetEntries = useMemo<PresetEntry[]>(
     () =>
-      claudeDesktopProviderPresets.map((preset, index) => ({
-        id: `claude-desktop-${index}`,
-        preset,
-      })),
+      // 先编号再过滤 hidden：AddProviderDialog 按 id 里的原数组下标回查预设
+      claudeDesktopProviderPresets
+        .map((preset, index) => ({
+          id: `claude-desktop-${index}`,
+          preset,
+        }))
+        .filter((entry) => !entry.preset.hidden),
     [],
   );
 
-  const presetCategoryLabels: Record<string, string> = useMemo(
-    () => ({
-      official: t("providerForm.categoryOfficial", { defaultValue: "官方" }),
-      cn_official: t("providerForm.categoryCnOfficial", {
-        defaultValue: "国内官方",
-      }),
-      aggregator: t("providerForm.categoryAggregation", {
-        defaultValue: "聚合服务",
-      }),
-      third_party: t("providerForm.categoryThirdParty", {
-        defaultValue: "第三方",
-      }),
-    }),
-    [t],
-  );
   const activeProviderType =
     activePreset?.providerType ?? initialData?.meta?.providerType;
+  // Codex/xAI OAuth ignore editable URLs and use fixed backend endpoints.
+  const usesAutomaticCopilotFormat =
+    activeProviderType === "github_copilot" ||
+    (activeProviderType !== "codex_oauth" &&
+      activeProviderType !== "xai_oauth" &&
+      baseUrl.includes("githubcopilot.com"));
+  // Copilot 卡的模型下拉统一把虚拟模型作为普通选项带上（上游目录不含它）；
+  // 某一档或全部档选它都按该请求的有效模型走 /auto，其余档照常走具体模型。
+  const dropdownModels: FetchedModel[] = usesAutomaticCopilotFormat
+    ? fetchedModels
+    : fetchedModels.filter((model) => !model.isCopilotAuto);
+  const { isAuthenticated: isCopilotAuthenticated, accounts: copilotAccounts } =
+    useCopilotAuth();
+  const {
+    isAuthenticated: isCodexOauthAuthenticated,
+    defaultAccountId: codexOauthDefaultAccountId,
+    accounts: codexOauthAccounts,
+  } = useCodexOauth();
+  const {
+    isAuthenticated: isXaiOauthAuthenticated,
+    accounts: xaiOauthAccounts,
+  } = useXaiOauth();
   const isOfficial =
     initialData?.category === "official" ||
     activePreset?.category === "official";
   const usesManagedOAuth =
     activePreset?.requiresOAuth === true ||
-    activeProviderType === "github_copilot" ||
-    activeProviderType === "codex_oauth";
+    isOAuthProviderType(activeProviderType);
+  const effectiveMode: "direct" | "proxy" = usesManagedOAuth ? "proxy" : mode;
+  const needsModelMapping = effectiveMode === "proxy";
+  // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
+  const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
+  const routes = needsModelMapping ? proxyRoutes : directRoutes;
+  const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
+
+  // 直连：填了的行都要是 Claude Desktop 认的模型名，重复的行保存时会合成一条；
+  // 模型映射：至少填一档，标在第一行
+  const routeIssues = (): FormIssue[] => {
+    if (needsModelMapping) {
+      return routes.some((route) => route.model.trim())
+        ? []
+        : [
+            {
+              // 四档还没加载出来时没有行可标，指到「接入方式」
+              field: routes[0] ? routeField(routes[0]) : MODEL_MODE_FIELD,
+              message: t("claudeDesktop.routesRequired", {
+                defaultValue: "至少填写一个模型映射",
+              }),
+            },
+          ];
+    }
+    const seen = new Set<string>();
+    return routes.flatMap((row): FormIssue[] => {
+      const route = row.route.trim();
+      if (!route && !row.model.trim()) return [];
+      const field = routeField(row);
+      if (!isClaudeSafeRoute(route))
+        return [
+          {
+            field,
+            message: t("claudeDesktop.directModelInvalid", {
+              defaultValue:
+                "直连模型必须使用 Claude Desktop 可识别的 Sonnet / Opus / Haiku 模型名",
+            }),
+            live: true,
+          },
+        ];
+      if (seen.has(route))
+        return [
+          {
+            field,
+            message: t("providerForm.validation.modelIdDuplicate", {
+              model: route,
+            }),
+            live: true,
+          },
+        ];
+      seen.add(route);
+      return [];
+    });
+  };
+  const issues: FormIssue[] = [
+    ...nameIssues(t, form.watch("name")),
+    ...(isOfficial
+      ? []
+      : [
+          ...(usesManagedOAuth
+            ? []
+            : apiKeyIssues(t, "apiKey", Boolean(apiKey.trim()))),
+          ...urlIssues(t, "baseUrl", baseUrl),
+          ...routeIssues(),
+          ...(supportsRequestOverrides
+            ? routeOptionIssues({
+                billingMultiplierField: BILLING_MULTIPLIER_FIELD,
+                billingMultiplier,
+                headersOverride,
+                bodyOverride,
+                reveal: () => setAdvancedExpanded(true),
+              })
+            : []),
+        ]),
+  ];
+  const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
+
+  // API Key 获取/邀请链接（与 Claude Code 表单同款，见 ClaudeFormFields）
+  const apiKeyLinkCategory = activePreset?.category ?? initialData?.category;
+  const {
+    shouldShowApiKeyLink,
+    websiteUrl: apiKeyLinkWebsiteUrl,
+    isPartner: apiKeyLinkIsPartner,
+    partnerPromotionKey: apiKeyLinkPromotionKey,
+  } = useApiKeyLink({
+    appId: "claude-desktop",
+    category: apiKeyLinkCategory,
+    selectedPresetId,
+    presetEntries,
+    formWebsiteUrl: form.watch("websiteUrl") || "",
+    formBaseUrl: baseUrl,
+  });
 
   const applyDesktopPreset = (preset: ClaudeDesktopProviderPreset) => {
     form.setValue("name", preset.nameKey ? t(preset.nameKey) : preset.name);
@@ -394,11 +602,30 @@ export function ClaudeDesktopProviderForm({
     setApiKey("");
     setApiKeyField(preset.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN");
     setApiFormat(preset.apiFormat ?? "anthropic");
+    setReasoningEffort("auto");
+    // 预设不携带完整 URL 标记：切预设时复位，避免上一个供应商的开关状态残留。
+    setIsFullUrl(false);
 
-    didSeedDefaultRoutes.current = true;
-    setMode(preset.mode);
-    if (preset.mode === "proxy" && preset.modelRoutes) {
-      setRoutes(
+    const presetMode =
+      preset.requiresOAuth === true || isOAuthProviderType(preset.providerType)
+        ? "proxy"
+        : preset.mode;
+    setMode(presetMode);
+    setDirectRoutes(
+      presetMode === "direct" && preset.modelRoutes
+        ? preset.modelRoutes.map((route) =>
+            createRouteRow({
+              route: route.upstreamModel,
+              model: "",
+              labelOverride: route.labelOverride ?? "",
+              supports1m: route.supports1m,
+            }),
+          )
+        : [],
+    );
+    if (presetMode === "proxy" && preset.modelRoutes) {
+      didSeedDefaultProxyRoutes.current = true;
+      setProxyRoutes(
         normalizeProxyRows(
           preset.modelRoutes.map((r) =>
             createRouteRow({
@@ -411,12 +638,18 @@ export function ClaudeDesktopProviderForm({
         ),
       );
     } else {
-      setRoutes([]);
+      didSeedDefaultProxyRoutes.current = false;
+      setProxyRoutes([]);
     }
   };
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
+    setCustomUserAgent("");
+    setProxyUrl("");
+    setHeadersOverride("");
+    setBodyOverride("");
 
     if (value === "custom") {
       setActivePreset(null);
@@ -425,9 +658,12 @@ export function ClaudeDesktopProviderForm({
       setApiKey("");
       setApiKeyField("ANTHROPIC_AUTH_TOKEN");
       setApiFormat("anthropic");
-      didSeedDefaultRoutes.current = false;
+      setReasoningEffort("auto");
+      setIsFullUrl(false);
+      didSeedDefaultProxyRoutes.current = false;
       setMode("direct");
-      setRoutes([]);
+      setDirectRoutes([]);
+      setProxyRoutes([]);
       return;
     }
 
@@ -451,22 +687,51 @@ export function ClaudeDesktopProviderForm({
     );
   };
 
+  // 菜单显示名仍等于原来的实际请求模型（保存时自动回落出来的）就跟着模型走，
+  // 否则编辑已有映射卡只换模型，Desktop 菜单和 profile 里仍是旧模型名（#9203）。
+  // 从下拉选模型时，留空的显示名也一并填上。
+  const updateRouteModel = (
+    index: number,
+    model: string,
+    fillEmptyLabel = false,
+  ) => {
+    setRoutes((current) =>
+      current.map((row, i) => {
+        if (i !== index) return row;
+        const label = row.labelOverride.trim();
+        const labelFollowsModel = label
+          ? label === row.model.trim()
+          : fillEmptyLabel;
+        return {
+          ...row,
+          model,
+          labelOverride: labelFollowsModel ? model : row.labelOverride,
+        };
+      }),
+    );
+  };
+
   const handleModelMappingChange = (checked: boolean) => {
+    if (usesManagedOAuth) return;
     setMode(checked ? "proxy" : "direct");
+    // 完整 URL 只在本地路由下生效；切回直连时清掉标记，避免保存时撞上后端
+    // validate_direct_provider 对 full URL 的拒绝（直连模式无法表达完整 URL）。
+    if (!checked) {
+      setIsFullUrl(false);
+    }
     if (checked) {
-      // 切到 proxy：归一化成固定 Sonnet / Opus / Haiku 三档；
-      // 若当前无路由则以后端默认路由作为来源（保留 Sonnet 默认模型）。
-      setRoutes((current) => {
+      // 切到 proxy：只恢复/初始化映射模式自己的固定四档，不复用直连模型列表。
+      setProxyRoutes((current) => {
         // 默认路由（默认 1M 声明、ANTHROPIC_MODEL 预填）异步加载完成前，若当前
         // 无路由则保持空数组，交给 seed effect 在加载后回填；不要过早 normalize
-        // 成空三档（会把 routes.length 撑到 3、永久挡住 seed）。
+        // 成空四档（会把 routes.length 撑到 4、永久挡住 seed）。
         if (current.length === 0 && defaultProxyRouteRows.length === 0) {
           return current;
         }
         const useDefaults =
           current.length === 0 && defaultProxyRouteRows.length > 0;
         if (useDefaults) {
-          didSeedDefaultRoutes.current = true;
+          didSeedDefaultProxyRoutes.current = true;
         }
         return normalizeProxyRows(
           useDefaults ? defaultProxyRouteRows : current,
@@ -477,19 +742,132 @@ export function ClaudeDesktopProviderForm({
 
   useEffect(() => {
     if (
-      didSeedDefaultRoutes.current ||
-      mode !== "proxy" ||
-      routes.length > 0 ||
+      didSeedDefaultProxyRoutes.current ||
+      effectiveMode !== "proxy" ||
+      proxyRoutes.length > 0 ||
       defaultProxyRouteRows.length === 0
     ) {
       return;
     }
 
-    didSeedDefaultRoutes.current = true;
-    setRoutes(normalizeProxyRows(defaultProxyRouteRows));
-  }, [defaultProxyRouteRows, mode, routes.length]);
+    didSeedDefaultProxyRoutes.current = true;
+    setProxyRoutes(normalizeProxyRows(defaultProxyRouteRows));
+  }, [defaultProxyRouteRows, effectiveMode, proxyRoutes.length]);
+
+  // 托管 OAuth 供应商没有地址和 Key，模型列表走各自账号的接口（与 Claude Code 表单一致）。
+  // 换账号或换供应商（含切回普通供应商）后旧列表作废，在途请求的结果也丢弃。
+  const managedModelsRequestRef = useRef(0);
+  useEffect(() => {
+    managedModelsRequestRef.current += 1;
+    setFetchedModels([]);
+    setIsFetchingModels(false);
+  }, [
+    usesManagedOAuth,
+    activeProviderType,
+    selectedGitHubAccountId,
+    selectedCodexAccountId,
+    selectedXaiAccountId,
+  ]);
+
+  // 拉到 0 个不算成功，和 Claude Code 表单一样给 info
+  const notifyFetchedModelCount = (count: number) => {
+    if (count === 0) {
+      toast.info(t("providerForm.fetchModelsEmpty"));
+      return;
+    }
+    toast.success(
+      t("providerForm.fetchModelsSuccess", {
+        count,
+        defaultValue: `已获取 ${count} 个模型`,
+      }),
+    );
+  };
+
+  const handleFetchManagedModels = async () => {
+    let request: Promise<FetchedModel[]>;
+    if (activeProviderType === "github_copilot") {
+      if (!isCopilotAuthenticated) {
+        toast.error(
+          t("copilot.loginRequired", {
+            defaultValue: "请先登录 GitHub Copilot",
+          }),
+        );
+        return;
+      }
+      request = (
+        selectedGitHubAccountId
+          ? copilotGetModelsForAccount(
+              selectedGitHubAccountId,
+              proxyUrl.trim() || undefined,
+            )
+          : copilotGetModels(proxyUrl.trim() || undefined)
+      ).then((options) =>
+        copilotFetchedModels(
+          options,
+          t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+        ),
+      );
+    } else if (activeProviderType === "codex_oauth") {
+      if (!isCodexOauthAuthenticated) {
+        toast.error(
+          t("codexOauth.loginRequired", {
+            defaultValue: "请先登录 ChatGPT 账号",
+          }),
+        );
+        return;
+      }
+      request = fetchCodexOauthModels(selectedCodexAccountId);
+    } else if (activeProviderType === "xai_oauth") {
+      if (!isXaiOauthAuthenticated) {
+        toast.error(
+          t("xaiOauth.loginRequired", {
+            defaultValue: "请先登录 xAI 账号",
+          }),
+        );
+        return;
+      }
+      request = fetchXaiOauthModels(selectedXaiAccountId);
+    } else {
+      return;
+    }
+
+    const requestId = managedModelsRequestRef.current + 1;
+    managedModelsRequestRef.current = requestId;
+    setIsFetchingModels(true);
+    try {
+      const models = await request;
+      if (managedModelsRequestRef.current !== requestId) return;
+      setFetchedModels(models);
+      if (models.length === 0 && activeProviderType === "github_copilot") {
+        // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空
+        toast.info(t("copilot.noPickerModelsClaude"));
+        return;
+      }
+      notifyFetchedModelCount(models.length);
+    } catch (error) {
+      if (managedModelsRequestRef.current !== requestId) return;
+      console.warn("[ClaudeDesktop] Failed to fetch managed models:", error);
+      if (activeProviderType === "github_copilot") {
+        toast.error(
+          t("copilot.loadModelsFailed", {
+            defaultValue: "加载 Copilot 模型列表失败",
+          }),
+        );
+      } else {
+        showFetchModelsError(error, t);
+      }
+    } finally {
+      if (managedModelsRequestRef.current === requestId) {
+        setIsFetchingModels(false);
+      }
+    }
+  };
 
   const handleFetchModels = async () => {
+    if (usesManagedOAuth) {
+      await handleFetchManagedModels();
+      return;
+    }
     if (!baseUrl.trim() || !apiKey.trim()) {
       showFetchModelsError(null, t, {
         hasBaseUrl: Boolean(baseUrl.trim()),
@@ -500,14 +878,23 @@ export function ClaudeDesktopProviderForm({
 
     setIsFetchingModels(true);
     try {
-      const models = await fetchModelsForConfig(baseUrl.trim(), apiKey.trim());
-      setFetchedModels(models);
-      toast.success(
-        t("providerForm.fetchModelsSuccess", {
-          count: models.length,
-          defaultValue: `已获取 ${models.length} 个模型`,
-        }),
+      const models = await fetchModelsForConfig(
+        baseUrl.trim(),
+        apiKey.trim(),
+        // 完整 URL 开关只在路由模式下出现，和保存时写进 meta 的值一致
+        needsModelMapping && isFullUrl,
+        undefined,
+        supportsRequestOverrides ? customUserAgent : undefined,
+        {
+          apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
+          requestHeaders: supportsRequestOverrides
+            ? modelFetchRequestHeaders(headersOverride)
+            : undefined,
+          proxyUrl,
+        },
       );
+      setFetchedModels(models);
+      notifyFetchedModelCount(models.length);
     } catch (error) {
       showFetchModelsError(error, t, {
         hasBaseUrl: Boolean(baseUrl.trim()),
@@ -519,14 +906,7 @@ export function ClaudeDesktopProviderForm({
   };
 
   const handleSubmit = async (values: ProviderFormData) => {
-    if (!values.name.trim()) {
-      toast.error(
-        t("providerForm.fillSupplierName", {
-          defaultValue: "请填写供应商名称",
-        }),
-      );
-      return;
-    }
+    if (blockSave()) return;
     if (isOfficial) {
       // 官方供应商使用 Claude Desktop 内置 1P 模式，保持空 env 占位；
       // 不写 claudeDesktopMode / claudeDesktopModelRoutes / apiFormat，
@@ -537,8 +917,10 @@ export function ClaudeDesktopProviderForm({
       delete meta.claudeDesktopMode;
       delete meta.claudeDesktopModelRoutes;
       delete meta.apiFormat;
+      delete meta.claudeReasoningEffort;
       delete meta.endpointAutoSelect;
       delete meta.isFullUrl;
+      delete meta.proxyUrl;
       await onSubmit({
         ...values,
         name: values.name.trim(),
@@ -551,24 +933,89 @@ export function ClaudeDesktopProviderForm({
       });
       return;
     }
-    if (!baseUrl.trim()) {
-      toast.error(
-        t("providerForm.fetchModelsNeedEndpoint", {
-          defaultValue: "请先填写接口地址",
-        }),
+    const selectedAccountExists = (
+      accountId: string | null,
+      accounts: Array<{ id: string }>,
+    ) =>
+      accountId === null ||
+      accounts.some((account) => account.id === accountId);
+    const selectedCodexAccountIsUsable = (accountId: string | null) => {
+      const effectiveAccountId =
+        accountId ??
+        codexOauthDefaultAccountId ??
+        codexOauthAccounts.find((account) => account.is_default)?.id ??
+        codexOauthAccounts[0]?.id;
+      return (
+        !!effectiveAccountId &&
+        codexOauthAccounts.some(
+          (account) =>
+            account.id === effectiveAccountId && !account.reauth_required,
+        )
       );
+    };
+    const selectedXaiAccountIsUsable = (accountId: string | null) =>
+      accountId === null ||
+      xaiOauthAccounts.some(
+        (account) => account.id === accountId && !account.requires_reauth,
+      );
+    const managedAuthState =
+      activeProviderType === "github_copilot"
+        ? {
+            authenticated: isCopilotAuthenticated,
+            accountId: selectedGitHubAccountId,
+            accounts: copilotAccounts,
+            loginMessage: t("copilot.loginRequired", {
+              defaultValue: "请先登录 GitHub Copilot",
+            }),
+          }
+        : activeProviderType === "codex_oauth"
+          ? {
+              authenticated: isCodexOauthAuthenticated,
+              accountId: selectedCodexAccountId,
+              accounts: codexOauthAccounts,
+              loginMessage: t("codexOauth.loginRequired", {
+                defaultValue: "请先登录 ChatGPT 账号",
+              }),
+            }
+          : activeProviderType === "xai_oauth"
+            ? {
+                authenticated: isXaiOauthAuthenticated,
+                accountId: selectedXaiAccountId,
+                accounts: xaiOauthAccounts,
+                loginMessage: t("xaiOauth.loginRequired", {
+                  defaultValue: "请先登录 xAI 账号",
+                }),
+              }
+            : null;
+    if (managedAuthState && !managedAuthState.authenticated) {
+      toast.error(managedAuthState.loginMessage);
       return;
     }
-    if (!usesManagedOAuth && !apiKey.trim()) {
+    const selectedManagedAccountIsUsable =
+      activeProviderType === "codex_oauth"
+        ? selectedCodexAccountIsUsable(selectedCodexAccountId)
+        : activeProviderType === "xai_oauth"
+          ? selectedXaiAccountIsUsable(selectedXaiAccountId)
+          : managedAuthState
+            ? selectedAccountExists(
+                managedAuthState.accountId,
+                managedAuthState.accounts,
+              )
+            : true;
+    if (managedAuthState && !selectedManagedAccountIsUsable) {
       toast.error(
-        t("providerForm.fetchModelsNeedApiKey", {
-          defaultValue: "请先填写 API Key",
+        t("managedAuth.selectedAccountUnavailable", {
+          defaultValue: "已绑定账号不存在或需要重新登录，请重新选择账号",
         }),
       );
       return;
     }
 
-    const routeEntries = routes
+    const overridesResult = supportsRequestOverrides
+      ? buildLocalProxyRequestOverrides(headersOverride, bodyOverride)
+      : {};
+
+    let routeEntries = routes
       .map((route) => ({
         ...route,
         route: route.route.trim(),
@@ -577,19 +1024,13 @@ export function ClaudeDesktopProviderForm({
       }))
       .filter((route) => route.route || route.model);
 
-    if (mode === "proxy") {
+    if (effectiveMode === "proxy") {
       // 固定四档（Sonnet / Opus / Fable / Haiku），route_id 由 UI 生成、恒合法，
       // 因此只要求至少填一个实际请求模型；留空档继承第一个已填档（Sonnet 优先），
       // 对齐 Claude Code 的兜底，保证落库四档齐全、子 agent 不会找不到模型。
+      // 某档可单独填 copilot-fusion-auto 走 /auto，其余档照常填具体模型。
       const primary = routeEntries.find((route) => route.model);
-      if (!primary) {
-        toast.error(
-          t("claudeDesktop.routesRequired", {
-            defaultValue: "至少填写一个模型映射",
-          }),
-        );
-        return;
-      }
+      if (!primary) return; // blockSave 已经拦过；只为收窄类型
       for (const route of routeEntries) {
         if (!route.model) {
           route.model = primary.model;
@@ -602,19 +1043,6 @@ export function ClaudeDesktopProviderForm({
             route.supports1m = primary.supports1m;
           }
         }
-      }
-    } else {
-      const invalid = routeEntries.find(
-        (route) => !route.route || !isClaudeSafeRoute(route.route),
-      );
-      if (invalid) {
-        toast.error(
-          t("claudeDesktop.directModelInvalid", {
-            defaultValue:
-              "直连模型必须使用 Claude Desktop 可识别的 Sonnet / Opus / Haiku 模型名",
-          }),
-        );
-        return;
       }
     }
 
@@ -637,21 +1065,57 @@ export function ClaudeDesktopProviderForm({
       Record<string, ClaudeDesktopModelRoute>
     >((acc, route) => {
       acc[route.route] = {
-        model: mode === "direct" ? route.route : route.model || route.route,
+        model:
+          effectiveMode === "direct" ? route.route : route.model || route.route,
         labelOverride:
-          route.labelOverride || (mode === "proxy" ? route.model : undefined),
+          route.labelOverride ||
+          (effectiveMode === "proxy" ? route.model : undefined),
         supports1m: route.supports1m || undefined,
       };
       return acc;
     }, {});
 
+    // Gemini format takes precedence in backend auth detection. Clear it only
+    // when saving Copilot, keeping the local selection if the URL changes back.
+    const savedApiFormat =
+      usesAutomaticCopilotFormat && apiFormat === "gemini_native"
+        ? "anthropic"
+        : apiFormat;
     const meta: ProviderMeta = {
       ...(initialData?.meta ?? {}),
-      claudeDesktopMode: mode,
-      apiFormat: mode === "proxy" ? apiFormat : "anthropic",
+      claudeDesktopMode: effectiveMode,
+      apiFormat:
+        activeProviderType === "xai_oauth"
+          ? "openai_responses"
+          : effectiveMode === "proxy"
+            ? savedApiFormat
+            : "anthropic",
+      // 仅在开启时写入；托管 OAuth 与直连模式下不留标记（与 ProviderForm 同款惯例）。
+      isFullUrl: isFullUrl || undefined,
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
+    if (proxyUrl.trim()) meta.proxyUrl = proxyUrl.trim();
+    else delete meta.proxyUrl;
+    if (supportsRequestOverrides) {
+      meta.customUserAgent = customUserAgent.trim() || undefined;
+      meta.billingMultiplier = billingMultiplier.trim() || undefined;
+      meta.peakPricing = peakPricing;
+      meta.localProxyRequestOverrides = overridesResult.overrides;
+      meta.upstreamStreamMode = upstreamStreamModeMeta(upstreamStreamMode);
+    }
+    if (
+      effectiveMode === "proxy" &&
+      (meta.apiFormat === "openai_chat" ||
+        meta.apiFormat === "openai_responses") &&
+      !isOAuthProviderType(activeProviderType) &&
+      !usesAutomaticCopilotFormat &&
+      reasoningEffort !== "auto"
+    ) {
+      meta.claudeReasoningEffort = reasoningEffort;
+    } else {
+      delete meta.claudeReasoningEffort;
+    }
     meta.providerType = activeProviderType;
     meta.authBinding =
       activeProviderType === "github_copilot"
@@ -666,12 +1130,17 @@ export function ClaudeDesktopProviderForm({
               authProvider: "codex_oauth",
               accountId: selectedCodexAccountId ?? undefined,
             }
-          : undefined;
+          : activeProviderType === "xai_oauth"
+            ? {
+                source: "managed_account",
+                authProvider: "xai_oauth",
+                accountId: selectedXaiAccountId ?? undefined,
+              }
+            : undefined;
     meta.codexFastMode =
       activeProviderType === "codex_oauth" ? codexFastMode : undefined;
 
     delete meta.endpointAutoSelect;
-    delete meta.isFullUrl;
 
     await onSubmit({
       ...values,
@@ -689,23 +1158,21 @@ export function ClaudeDesktopProviderForm({
 
   const renderActionButtons = (onAdd: () => void, addLabel: string) => (
     <div className="flex gap-1">
-      {!usesManagedOAuth && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleFetchModels}
-          disabled={isFetchingModels}
-          className="h-7 gap-1"
-        >
-          {isFetchingModels ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
-          {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
-        </Button>
-      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={handleFetchModels}
+        disabled={isFetchingModels}
+        className="h-7 gap-1"
+      >
+        {isFetchingModels ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
+        )}
+        {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
+      </Button>
       <Button
         type="button"
         variant="outline"
@@ -723,23 +1190,22 @@ export function ClaudeDesktopProviderForm({
     <Form {...form}>
       <form
         id="provider-form"
-        onSubmit={form.handleSubmit(handleSubmit)}
+        // 网址格式不对时 zod 先拦下，其余没填的也要一起标出来
+        onSubmit={form.handleSubmit(handleSubmit, blockSave)}
         className="space-y-6"
       >
         {!initialData && (
           <ProviderPresetSelector
             selectedPresetId={selectedPresetId}
             presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
             onPresetChange={handlePresetChange}
-            category={activePreset?.category}
           />
         )}
 
-        <BasicFormFields form={form} />
+        <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
 
         {isOfficial && (
-          <div className="rounded-lg border border-border-default bg-muted/20 p-3 text-sm text-muted-foreground">
+          <div className="rounded-lg border border-border bg-subtle p-3 text-sm text-fg-2">
             {t("claudeDesktop.officialNotice", {
               defaultValue:
                 "Claude Desktop 官方供应商使用应用内置的 1P 登录，无需配置 API Key 和接口地址。",
@@ -750,31 +1216,49 @@ export function ClaudeDesktopProviderForm({
         {!isOfficial && (
           <>
             {usesManagedOAuth ? (
-              <div className="rounded-lg border border-border-default bg-muted/20 p-3">
+              <div className="rounded-lg border border-border bg-subtle p-3">
                 {activeProviderType === "github_copilot" ? (
                   <CopilotAuthSection
+                    mode="select"
                     selectedAccountId={selectedGitHubAccountId}
                     onAccountSelect={setSelectedGitHubAccountId}
+                    onManageAccounts={
+                      onManageAuthAccounts
+                        ? () => onManageAuthAccounts("github_copilot")
+                        : undefined
+                    }
                   />
-                ) : (
+                ) : activeProviderType === "codex_oauth" ? (
                   <CodexOAuthSection
+                    mode="select"
                     selectedAccountId={selectedCodexAccountId}
                     onAccountSelect={setSelectedCodexAccountId}
+                    onManageAccounts={
+                      onManageAuthAccounts
+                        ? () => onManageAuthAccounts("codex_oauth")
+                        : undefined
+                    }
                     fastModeEnabled={codexFastMode}
                     onFastModeChange={setCodexFastMode}
+                  />
+                ) : (
+                  <XaiOAuthSection
+                    selectedAccountId={selectedXaiAccountId}
+                    onAccountSelect={setSelectedXaiAccountId}
                   />
                 )}
               </div>
             ) : (
-              <div className="space-y-1">
-                <Label>{"API Key"}</Label>
-                <Input
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  type="password"
-                  placeholder="sk-..."
-                />
-              </div>
+              <ApiKeySection
+                value={apiKey}
+                onChange={setApiKey}
+                required
+                error={errorFor("apiKey")}
+                shouldShowLink={shouldShowApiKeyLink}
+                websiteUrl={apiKeyLinkWebsiteUrl}
+                isPartner={apiKeyLinkIsPartner}
+                partnerPromotionKey={apiKeyLinkPromotionKey}
+              />
             )}
 
             <EndpointField
@@ -783,7 +1267,7 @@ export function ClaudeDesktopProviderForm({
               value={baseUrl}
               onChange={(v) => setBaseUrl(v)}
               placeholder={t("providerForm.apiEndpointPlaceholder")}
-              hint={
+              help={
                 needsModelMapping && apiFormat === "openai_responses"
                   ? t("providerForm.apiHintResponses")
                   : needsModelMapping && apiFormat === "openai_chat"
@@ -792,89 +1276,173 @@ export function ClaudeDesktopProviderForm({
                       ? t("providerForm.apiHintGeminiNative")
                       : t("providerForm.apiHint")
               }
+              error={errorFor("baseUrl")}
               showManageButton={false}
             />
 
-            <div className="space-y-3 rounded-lg border border-border-default bg-muted/20 p-4">
-              <div className="flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <Label>
-                    {t("claudeDesktop.modelMappingToggle", {
-                      defaultValue: "需要模型映射",
-                    })}
-                  </Label>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {needsModelMapping
-                      ? t("claudeDesktop.modelMappingOnHint", {
-                          defaultValue:
-                            "Claude Desktop 只接受 claude-sonnet-* / claude-opus-* / claude-haiku-* 三档角色 ID。开启后 CC Switch 会把这三档映射到供应商的实际模型，并在使用期间保持本地路由开启。",
-                        })
-                      : t("claudeDesktop.modelMappingOffHint", {
-                          defaultValue:
-                            "仅当供应商直接接受 Claude Desktop 可识别的三档角色 ID（claude-sonnet-* / claude-opus-* / claude-haiku-*）时才适用直连；其他模型名（含 claude-3-5-sonnet-… 等旧式 ID）请打开此开关走映射。",
-                        })}
-                  </p>
-                </div>
-                <Switch
-                  checked={needsModelMapping}
-                  onCheckedChange={handleModelMappingChange}
-                  aria-label={t("claudeDesktop.modelMappingToggle", {
-                    defaultValue: "需要模型映射",
-                  })}
-                />
-              </div>
-            </div>
+            {/* 完整 URL 跟着地址框：只对路由模式下的自定义供应商开放
+                （托管账号地址由后端固定；直连模式无法表达完整 URL）。 */}
+            {!usesManagedOAuth && needsModelMapping && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={setIsFullUrl}
+                geminiNative={apiFormat === "gemini_native"}
+              />
+            )}
 
-            {needsModelMapping && (
-              <div className="space-y-4 rounded-lg border border-border-default p-4">
-                <div className="space-y-2">
-                  <Label>
-                    {t("providerForm.apiFormat", { defaultValue: "API 格式" })}
-                  </Label>
+            <div className="space-y-4 border-l border-border pl-3">
+              <div className="flex items-center justify-between gap-4">
+                <Label className="min-w-0 flex-1">
+                  {t("claudeDesktop.modelConfigTitle", {
+                    defaultValue: "模型配置",
+                  })}
+                </Label>
+                <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    <Label
+                      htmlFor={MODEL_MODE_FIELD}
+                      className="text-sm font-normal text-fg-2"
+                    >
+                      {t("claudeDesktop.modelModeLabel", {
+                        defaultValue: "接入方式",
+                      })}
+                    </Label>
+                    <HelpTip
+                      title={t("claudeDesktop.modelModeLabel", {
+                        defaultValue: "接入方式",
+                      })}
+                    >
+                      {t("claudeDesktop.modelModeHint", {
+                        defaultValue:
+                          "供应商提供原生 Claude 模型时选直连；DeepSeek、Kimi 等第三方模型选模型映射。",
+                      })}
+                    </HelpTip>
+                  </div>
                   <Select
-                    value={apiFormat}
+                    value={effectiveMode}
                     onValueChange={(value) =>
-                      setApiFormat(value as ClaudeApiFormat)
+                      handleModelMappingChange(value === "proxy")
                     }
+                    disabled={usesManagedOAuth}
                   >
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger
+                      id={MODEL_MODE_FIELD}
+                      className="w-[156px]"
+                      aria-label={t("claudeDesktop.modelModeLabel", {
+                        defaultValue: "接入方式",
+                      })}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="anthropic">
-                        {t("providerForm.apiFormatAnthropic", {
-                          defaultValue: "Anthropic Messages (原生)",
+                      <SelectItem value="direct">
+                        {t("claudeDesktop.modelModeDirect", {
+                          defaultValue: "直连",
                         })}
                       </SelectItem>
-                      <SelectItem value="openai_chat">
-                        {t("providerForm.apiFormatOpenAIChat", {
-                          defaultValue: "OpenAI Chat Completions (需开启路由)",
-                        })}
-                      </SelectItem>
-                      <SelectItem value="openai_responses">
-                        {t("providerForm.apiFormatOpenAIResponses", {
-                          defaultValue: "OpenAI Responses API (需开启路由)",
-                        })}
-                      </SelectItem>
-                      <SelectItem value="gemini_native">
-                        {t("providerForm.apiFormatGeminiNative", {
-                          defaultValue:
-                            "Gemini Native generateContent (需开启路由)",
+                      <SelectItem value="proxy">
+                        {t("claudeDesktop.modelModeProxy", {
+                          defaultValue: "模型映射",
                         })}
                       </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
 
-                <div className="space-y-3">
-                  <div className="space-y-1 border-t border-border-default pt-4">
-                    <div className="flex items-center justify-between">
+              {needsModelMapping && (
+                <div className="space-y-4 border-t border-border pt-4">
+                  {activeProviderType !== "xai_oauth" && (
+                    <div className="space-y-2">
                       <Label>
-                        {t("claudeDesktop.routeMapTitle", {
-                          defaultValue: "模型映射",
+                        {t("providerForm.apiFormat", {
+                          defaultValue: "上游格式",
                         })}
                       </Label>
-                      {!usesManagedOAuth && (
+                      <Select
+                        value={apiFormat}
+                        disabled={usesAutomaticCopilotFormat}
+                        onValueChange={(value) =>
+                          setApiFormat(value as ClaudeApiFormat)
+                        }
+                      >
+                        <SelectTrigger
+                          className="w-full"
+                          aria-label={t("providerForm.apiFormat", {
+                            defaultValue: "上游格式",
+                          })}
+                        >
+                          <SelectValue
+                            key={
+                              usesAutomaticCopilotFormat
+                                ? "automatic"
+                                : "manual"
+                            }
+                          >
+                            {usesAutomaticCopilotFormat
+                              ? t("copilot.automaticFormat")
+                              : undefined}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="anthropic">
+                            {t("providerForm.apiFormatAnthropic", {
+                              defaultValue: "Anthropic Messages (原生)",
+                            })}
+                          </SelectItem>
+                          <SelectItem value="openai_chat">
+                            {t("providerForm.apiFormatOpenAIChat", {
+                              defaultValue:
+                                "OpenAI Chat Completions (需开启路由)",
+                            })}
+                          </SelectItem>
+                          <SelectItem value="openai_responses">
+                            {t("providerForm.apiFormatOpenAIResponses", {
+                              defaultValue: "OpenAI Responses API (需开启路由)",
+                            })}
+                          </SelectItem>
+                          <SelectItem value="gemini_native">
+                            {t("providerForm.apiFormatGeminiNative", {
+                              defaultValue:
+                                "Gemini Native generateContent (需开启路由)",
+                            })}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {!isOAuthProviderType(activeProviderType) &&
+                    !usesAutomaticCopilotFormat &&
+                    (apiFormat === "openai_chat" ||
+                      apiFormat === "openai_responses") && (
+                      <ClaudeReasoningEffortField
+                        id="claudeDesktopReasoningEffort"
+                        value={reasoningEffort}
+                        onChange={setReasoningEffort}
+                      />
+                    )}
+
+                  <div className="space-y-3">
+                    <div className="space-y-1 border-t border-border pt-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1">
+                          <Label className={REQUIRED_LABEL}>
+                            {t("claudeDesktop.routeMapTitle", {
+                              defaultValue: "模型映射",
+                            })}
+                          </Label>
+                          <HelpTip
+                            title={t("claudeDesktop.routeMapTitle", {
+                              defaultValue: "模型映射",
+                            })}
+                          >
+                            {t("claudeDesktop.routeMapHint", {
+                              defaultValue:
+                                "给 Sonnet、Opus、Haiku 三档填实际请求的模型。留空的档沿用 Sonnet（或第一个已填的档）。菜单显示名可写 DeepSeek 等品牌名。",
+                            })}
+                          </HelpTip>
+                        </div>
                         <Button
                           type="button"
                           variant="outline"
@@ -892,221 +1460,210 @@ export function ClaudeDesktopProviderForm({
                             defaultValue: "获取模型",
                           })}
                         </Button>
-                      )}
+                      </div>
+                      <FieldError
+                        field={MODEL_MODE_FIELD}
+                        message={errorFor(MODEL_MODE_FIELD)}
+                      />
                     </div>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {t("claudeDesktop.routeMapHint", {
-                        defaultValue:
-                          "为 Sonnet、Opus、Haiku 三档分别填写实际请求模型；菜单显示名可写 DeepSeek、Kimi 等品牌名。留空的档会自动沿用 Sonnet（或第一个已填档）的模型，确保子 agent 调用的 Haiku 始终可用。",
-                      })}
-                    </p>
-                  </div>
 
-                  <div className="hidden grid-cols-[140px_1fr_1fr_116px] gap-2 px-1 text-xs font-medium text-muted-foreground md:grid">
-                    <span>
-                      {t("claudeDesktop.routeModelLabel", {
-                        defaultValue: "模型角色",
-                      })}
-                    </span>
-                    <span>
-                      {t("claudeDesktop.labelOverrideLabel", {
-                        defaultValue: "菜单显示名",
-                      })}
-                    </span>
-                    <span>
-                      {t("claudeDesktop.upstreamModelLabel", {
-                        defaultValue: "实际请求模型",
-                      })}
-                    </span>
-                    <span>
-                      {t("claudeDesktop.supports1mLabel", {
-                        defaultValue: "声明支持 1M",
-                      })}
-                    </span>
-                  </div>
-                  {routes.map((route, index) => {
-                    const role = routeRoleFromId(route.route);
-                    const roleLabel =
-                      role === "opus"
-                        ? t("claudeDesktop.routeRoleOpus", {
-                            defaultValue: "Opus",
-                          })
-                        : role === "haiku"
-                          ? t("claudeDesktop.routeRoleHaiku", {
-                              defaultValue: "Haiku",
+                    <div className="hidden grid-cols-[140px_1fr_1fr_116px] gap-2 px-1 text-xs font-medium text-fg-2 md:grid">
+                      <span>
+                        {t("claudeDesktop.routeModelLabel", {
+                          defaultValue: "模型角色",
+                        })}
+                      </span>
+                      <span>
+                        {t("claudeDesktop.labelOverrideLabel", {
+                          defaultValue: "菜单显示名",
+                        })}
+                      </span>
+                      <span>
+                        {t("claudeDesktop.upstreamModelLabel", {
+                          defaultValue: "实际请求模型",
+                        })}
+                      </span>
+                      <span>
+                        {t("claudeDesktop.supports1mLabel", {
+                          defaultValue: "声明支持 1M",
+                        })}
+                      </span>
+                    </div>
+                    {routes.map((route, index) => {
+                      const role = routeRoleFromId(route.route);
+                      const roleLabel =
+                        role === "opus"
+                          ? t("claudeDesktop.routeRoleOpus", {
+                              defaultValue: "Opus",
                             })
-                          : role === "fable"
-                            ? t("claudeDesktop.routeRoleFable", {
-                                defaultValue: "Fable",
+                          : role === "haiku"
+                            ? t("claudeDesktop.routeRoleHaiku", {
+                                defaultValue: "Haiku",
                               })
-                            : t("claudeDesktop.routeRoleSonnet", {
-                                defaultValue: "Sonnet",
-                              });
-                    // Haiku 档示范映射到轻量模型（flash），其余档映射到 pro；
-                    // 两列占位联动，保持每行「菜单显示名 ↔ 实际请求模型」品牌一致。
-                    const isHaikuRole = role === "haiku";
-                    const labelPlaceholder = isHaikuRole
-                      ? "DeepSeek V4 Flash"
-                      : "DeepSeek V4 Pro";
-                    const modelPlaceholder = isHaikuRole
-                      ? "deepseek-v4-flash"
-                      : "deepseek-v4-pro";
-                    return (
-                      <div
-                        key={route.rowId}
-                        className="grid grid-cols-1 gap-2 md:grid-cols-[140px_1fr_1fr_116px]"
-                      >
-                        <div className="flex h-9 items-center rounded-md border border-input bg-muted px-3 text-sm font-medium text-muted-foreground">
-                          {roleLabel}
-                        </div>
-                        <Input
-                          value={route.labelOverride}
-                          onChange={(event) =>
-                            updateRoute(index, {
-                              labelOverride: event.target.value,
-                            })
-                          }
-                          placeholder={labelPlaceholder}
-                        />
-                        <div className="flex gap-1">
-                          <Input
-                            value={route.model}
-                            onChange={(event) =>
-                              updateRoute(index, { model: event.target.value })
+                            : role === "fable"
+                              ? t("claudeDesktop.routeRoleFable", {
+                                  defaultValue: "Fable",
+                                })
+                              : t("claudeDesktop.routeRoleSonnet", {
+                                  defaultValue: "Sonnet",
+                                });
+                      return (
+                        <div
+                          key={route.rowId}
+                          className="grid grid-cols-1 gap-2 md:grid-cols-[140px_1fr_1fr_116px]"
+                        >
+                          <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
+                            {roleLabel}
+                          </div>
+                          <ImeSafeInput
+                            value={route.labelOverride}
+                            onValueChange={(next) =>
+                              updateRoute(index, {
+                                labelOverride: next,
+                              })
                             }
-                            placeholder={modelPlaceholder}
-                            className="flex-1"
+                            placeholder="DeepSeek V4.1 Flash"
                           />
-                          {fetchedModels.length > 0 && (
-                            <ModelDropdown
-                              models={fetchedModels}
-                              onSelect={(id) =>
+                          <div className="space-y-1">
+                            <div className="flex gap-1">
+                              <ImeSafeInput
+                                id={routeField(route)}
+                                {...fieldErrorProps(
+                                  routeField(route),
+                                  errorFor(routeField(route)),
+                                )}
+                                value={route.model}
+                                onValueChange={(next) =>
+                                  updateRouteModel(index, next)
+                                }
+                                placeholder="deepseek-flash"
+                                className="flex-1"
+                              />
+                              {dropdownModels.length > 0 && (
+                                <ModelDropdown
+                                  models={dropdownModels}
+                                  onSelect={(id) =>
+                                    updateRouteModel(index, id, true)
+                                  }
+                                />
+                              )}
+                            </div>
+                            <FieldError
+                              field={routeField(route)}
+                              message={errorFor(routeField(route))}
+                            />
+                          </div>
+                          <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
+                            <Checkbox
+                              checked={route.supports1m}
+                              onCheckedChange={(checked) =>
                                 updateRoute(index, {
-                                  model: id,
-                                  labelOverride: route.labelOverride || id,
+                                  supports1m: checked === true,
                                 })
                               }
                             />
-                          )}
+                            {t("claudeDesktop.supports1mShort", {
+                              defaultValue: "1M",
+                            })}
+                          </label>
                         </div>
-                        <label className="flex h-9 items-center gap-2 text-sm text-muted-foreground">
-                          <Checkbox
-                            checked={route.supports1m}
-                            onCheckedChange={(checked) =>
-                              updateRoute(index, {
-                                supports1m: checked === true,
-                              })
-                            }
-                          />
-                          {t("claudeDesktop.supports1mShort", {
-                            defaultValue: "1M",
-                          })}
-                        </label>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {!needsModelMapping && (
-              <Collapsible
-                open={directModelsExpanded}
-                onOpenChange={setDirectModelsExpanded}
-              >
-                <CollapsibleTrigger asChild>
-                  <Button
-                    type="button"
-                    variant={null}
-                    size="sm"
-                    className="h-8 gap-1.5 px-0 text-sm font-medium text-foreground hover:opacity-70"
-                  >
-                    {directModelsExpanded ? (
-                      <ChevronDown className="h-4 w-4" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4" />
-                    )}
-                    {t("claudeDesktop.directModelListTitle", {
-                      defaultValue:
-                        "手动指定 Claude Desktop 模型列表（高级，可选）",
-                    })}
-                  </Button>
-                </CollapsibleTrigger>
-                {!directModelsExpanded && (
-                  <p className="ml-1 mt-1 text-xs text-muted-foreground">
-                    {t("claudeDesktop.directModelListCollapsedHint", {
-                      defaultValue:
-                        "原生 Claude 模型供应商通常不用填写，Claude Desktop 会自动读取 /v1/models。",
-                    })}
-                  </p>
-                )}
-                <CollapsibleContent className="space-y-4 pt-2">
-                  <div className="space-y-4 rounded-lg border border-border-default p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <p className="flex-1 text-xs leading-relaxed text-muted-foreground">
+              {!needsModelMapping && (
+                <div className="space-y-3 border-t border-border pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-1">
+                      <Label>
+                        {t("claudeDesktop.directModelListTitle", {
+                          defaultValue: "模型列表",
+                        })}
+                      </Label>
+                      <HelpTip
+                        title={t("claudeDesktop.directModelListTitle", {
+                          defaultValue: "模型列表",
+                        })}
+                      >
                         {t("claudeDesktop.directModelListHint", {
                           defaultValue:
-                            "仅当供应商的 /v1/models 不可用或没有返回 Claude Desktop 可识别的 Sonnet / Opus / Haiku 模型名时填写；勾选 1M 会向 Claude Desktop 声明支持 1M 上下文。",
+                            "填 Sonnet、Opus、Haiku 模型名。直连留空会自动读取 /v1/models；路由模式留空只有默认的 Claude 模型名。",
                         })}
-                      </p>
-                      {renderActionButtons(
-                        () =>
-                          setRoutes((current) => [
-                            ...current,
-                            createRouteRow({
-                              route: "",
-                              model: "",
-                              labelOverride: "",
-                              supports1m: false,
-                            }),
-                          ]),
-                        t("claudeDesktop.addModel", {
-                          defaultValue: "添加模型",
-                        }),
-                      )}
+                      </HelpTip>
                     </div>
+                    {renderActionButtons(
+                      () =>
+                        setRoutes((current) => [
+                          ...current,
+                          createRouteRow({
+                            route: "",
+                            model: "",
+                            labelOverride: "",
+                            supports1m: false,
+                          }),
+                        ]),
+                      t("claudeDesktop.addModel", {
+                        defaultValue: "添加模型",
+                      }),
+                    )}
+                  </div>
 
-                    {routes.length > 0 ? (
-                      <div className="space-y-2">
-                        {routes.map((route, index) => (
-                          <div
-                            key={route.rowId}
-                            className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_116px_36px]"
-                          >
+                  {routes.length > 0 ? (
+                    <div className="space-y-2">
+                      {routes.map((route, index) => (
+                        <div
+                          key={route.rowId}
+                          className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_116px_36px]"
+                        >
+                          <div className="space-y-1">
                             <div className="flex gap-1">
-                              <Input
+                              <ImeSafeInput
+                                id={routeField(route)}
+                                {...fieldErrorProps(
+                                  routeField(route),
+                                  errorFor(routeField(route)),
+                                )}
                                 value={route.route}
-                                onChange={(event) =>
+                                onValueChange={(next) =>
                                   updateRoute(index, {
-                                    route: event.target.value,
+                                    route: next,
                                   })
                                 }
-                                placeholder="claude-sonnet-4-6"
+                                placeholder="claude-sonnet-5-5"
                                 className="flex-1"
                               />
-                              {fetchedModels.length > 0 && (
+                              {dropdownModels.length > 0 && (
                                 <ModelDropdown
-                                  models={fetchedModels}
+                                  models={dropdownModels}
                                   onSelect={(id) =>
                                     updateRoute(index, { route: id })
                                   }
                                 />
                               )}
                             </div>
-                            <label className="flex h-9 items-center gap-2 text-sm text-muted-foreground">
-                              <Checkbox
-                                checked={route.supports1m}
-                                onCheckedChange={(checked) =>
-                                  updateRoute(index, {
-                                    supports1m: checked === true,
-                                  })
-                                }
-                              />
-                              {t("claudeDesktop.supports1mShort", {
-                                defaultValue: "1M",
-                              })}
-                            </label>
+                            <FieldError
+                              field={routeField(route)}
+                              message={errorFor(routeField(route))}
+                            />
+                          </div>
+                          <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
+                            <Checkbox
+                              checked={route.supports1m}
+                              onCheckedChange={(checked) =>
+                                updateRoute(index, {
+                                  supports1m: checked === true,
+                                })
+                              }
+                            />
+                            {t("claudeDesktop.supports1mShort", {
+                              defaultValue: "1M",
+                            })}
+                          </label>
+                          <HoverTip content={t("common.delete")}>
                             <Button
+                              aria-label={t("common.delete")}
                               type="button"
                               variant="ghost"
                               size="icon"
@@ -1118,10 +1675,83 @@ export function ClaudeDesktopProviderForm({
                             >
                               <Trash2 className="h-4 w-4" />
                             </Button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
+                          </HoverTip>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <ProviderProxyField
+              id="claude-desktop-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly={effectiveMode !== "proxy"}
+            />
+
+            {supportsRequestOverrides && (
+              <Collapsible
+                open={advancedExpanded}
+                onOpenChange={setAdvancedExpanded}
+                className="rounded-lg border border-border p-4"
+              >
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={null}
+                    size="sm"
+                    className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                  >
+                    {advancedExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                    {t("providerForm.advancedOptionsToggle")}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="space-y-4 pt-2">
+                  <PeakPricingField
+                    id="claude-desktop-peak-pricing"
+                    value={peakPricing}
+                    baseUrl={baseUrl}
+                    onChange={setPeakPricing}
+                  />
+                  <p className="text-xs leading-relaxed text-fg-2">
+                    {t("codexConfig.routeOnlySettingsHint", {
+                      defaultValue: "以下设置只在路由、聚合模式下生效。",
+                    })}
+                  </p>
+                  <BillingMultiplierField
+                    id={BILLING_MULTIPLIER_FIELD}
+                    value={billingMultiplier}
+                    onChange={setBillingMultiplier}
+                  />
+                  <CustomUserAgentField
+                    id="claude-desktop-custom-user-agent"
+                    value={customUserAgent}
+                    onChange={setCustomUserAgent}
+                    help={t("providerForm.customUserAgentHelp", {
+                      defaultValue: "替换转发到供应商的请求里的 User-Agent。",
+                    })}
+                  />
+                  <div className="space-y-3 border-t border-border pt-3">
+                    <UpstreamStreamModeField
+                      id="claude-desktop-upstream-stream-mode"
+                      value={upstreamStreamMode}
+                      onChange={setUpstreamStreamMode}
+                    />
+                    <LocalProxyRequestOverridesField
+                      headersJson={headersOverride}
+                      bodyJson={bodyOverride}
+                      onHeadersJsonChange={setHeadersOverride}
+                      onBodyJsonChange={setBodyOverride}
+                      help={t("providerForm.localProxyRequestOverridesHelp", {
+                        defaultValue: "作用于格式转换后发给上游的请求。",
+                      })}
+                    />
                   </div>
                 </CollapsibleContent>
               </Collapsible>
