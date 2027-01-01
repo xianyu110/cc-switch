@@ -122,8 +122,7 @@ const handWrittenPresets: CodebuddyProviderPreset[] = [
     name: "ModelGo",
     providerKey: "gpt-6.2-sol",
     websiteUrl: "https://modelgo.ai",
-    apiKeyUrl:
-      "https://modelgo.ai/",
+    apiKeyUrl: "https://modelgo.ai/",
     category: "aggregator",
     icon: "modelgo",
     settingsConfig: {

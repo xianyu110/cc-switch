@@ -4450,7 +4450,9 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
             });
         }
         "open_website" => {
-            if let Err(e) = crate::host_open::open_url(app, "https://github.com/xianyu110/cc-switch") {
+            if let Err(e) =
+                crate::host_open::open_url(app, "https://github.com/xianyu110/cc-switch")
+            {
                 log::error!("打开官方网站失败: {e}");
             }
         }

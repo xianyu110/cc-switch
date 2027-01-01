@@ -91,6 +91,8 @@ describe("language and links", () => {
     expect(changelogUrl("en", "4.0.2")).toBe(
       "https://github.com/xianyu110/cc-switch/releases/tag/v4.0.2",
     );
-    expect(changelogUrl("zh-TW")).toBe("https://github.com/xianyu110/cc-switch/releases");
+    expect(changelogUrl("zh-TW")).toBe(
+      "https://github.com/xianyu110/cc-switch/releases",
+    );
   });
 });

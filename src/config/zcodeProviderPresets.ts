@@ -301,8 +301,7 @@ const handWrittenPresets: ZCodeProviderPreset[] = [
     // Limits are explicit: without them ZCode asks for 128000 output tokens.
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
-    apiKeyUrl:
-      "https://modelgo.ai/",
+    apiKeyUrl: "https://modelgo.ai/",
     settingsConfig: {
       name: "ModelGo",
       kind: "openai-compatible",

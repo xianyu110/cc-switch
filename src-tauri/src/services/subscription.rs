@@ -1507,8 +1507,8 @@ async fn refresh_gemini_token(refresh_token: &str) -> Option<String> {
         .form(&[
             ("client_id", client_id),
             ("client_secret", client_secret),
-            ("refresh_token", refresh_token),
-            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.to_string()),
+            ("grant_type", "refresh_token".to_string()),
         ])
         .timeout(std::time::Duration::from_secs(15))
         .send()

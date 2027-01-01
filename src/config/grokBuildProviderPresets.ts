@@ -138,8 +138,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "Modelflare",
     websiteUrl: "https://modelflare.dev",
-    apiKeyUrl:
-      "https://modelflare.dev/sign-up",
+    apiKeyUrl: "https://modelflare.dev/sign-up",
     auth: grokAuth(),
     // 官方 Grok Build 文档（docs.modelflare.dev/guides/clients/grok-build，
     // 2026-10-15 核对）：Responses + /v1、grok-4.5
@@ -203,8 +202,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
-    apiKeyUrl:
-      "https://modelgo.ai/",
+    apiKeyUrl: "https://modelgo.ai/",
     auth: grokAuth(),
     // grok-4.7 的模型页声明支持 Responses（modelgo.ai/models/grok-4.7，2026-12-16）
     config: grokPresetConfig(
@@ -394,8 +392,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "TeamoRouter",
     websiteUrl: "https://teamorouter.com",
-    apiKeyUrl:
-      "https://teamorouter.com/",
+    apiKeyUrl: "https://teamorouter.com/",
     auth: grokAuth(),
     config: grokPresetConfig("TeamoRouter", "https://api.teamorouter.com/v1"),
     endpointCandidates: ["https://api.teamorouter.com/v1"],

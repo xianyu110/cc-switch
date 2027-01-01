@@ -46,7 +46,9 @@ describe("ApiKeySection", () => {
     expect(
       screen.getByRole("link", { name: /providerForm\.getApiKey/ }),
     ).toHaveAttribute("href", "https://example.com/keys");
-    expect(screen.queryByText("providerForm.partnerPromotion.kimi")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("providerForm.partnerPromotion.kimi"),
+    ).not.toBeInTheDocument();
   });
 
   it("opens the API Key website via settingsApi.openExternal", async () => {
