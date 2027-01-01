@@ -20,6 +20,5 @@
     "types": ["vitest/globals"]
   },
   "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["src/config/presetVisibility.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
