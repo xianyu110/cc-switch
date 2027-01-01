@@ -3,43 +3,72 @@
 //! ChatGPT Codex exposes models through `chatgpt.com/backend-api/codex/models`,
 //! which is not an OpenAI-compatible `/v1/models` endpoint.
 
+use crate::proxy::providers::codex_oauth_auth::{
+    CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR,
+};
 use crate::services::model_fetch::FetchedModel;
 use serde_json::Value;
 use std::time::Duration;
 
-const CODEX_OAUTH_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
+pub(crate) const CODEX_OAUTH_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 const CODEX_OAUTH_FETCH_TIMEOUT_SECS: u64 = 15;
 const ERROR_BODY_MAX_CHARS: usize = 512;
-const CODEX_OAUTH_CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub async fn fetch_models_with_token(
+pub(crate) enum CodexOAuthModelsError {
+    Unauthorized(String),
+    Other(String),
+}
+
+impl CodexOAuthModelsError {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Unauthorized(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+pub(crate) async fn fetch_models_with_token_checked(
     token: &str,
     account_id: &str,
-) -> Result<Vec<FetchedModel>, String> {
+) -> Result<Vec<FetchedModel>, CodexOAuthModelsError> {
     let client = crate::proxy::http_client::get();
-    let response = client
-        .get(CODEX_OAUTH_MODELS_URL)
-        .query(&[("client_version", CODEX_OAUTH_CLIENT_VERSION)])
-        .header("Authorization", format!("Bearer {token}"))
-        .header("originator", "cc-switch")
-        .header("chatgpt-account-id", account_id)
-        .timeout(Duration::from_secs(CODEX_OAUTH_FETCH_TIMEOUT_SECS))
+    let response = build_models_request(&client, token, account_id)
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Request failed: {e}")))?;
 
     let status = response.status();
     if !status.is_success() {
         let body = truncate_body(response.text().await.unwrap_or_default());
-        return Err(format!("HTTP {status}: {body}"));
+        let msg = format!("HTTP {status}: {body}");
+        return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+            CodexOAuthModelsError::Unauthorized(msg)
+        } else {
+            CodexOAuthModelsError::Other(msg)
+        });
     }
 
     let value: Value = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse response: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Failed to parse response: {e}")))?;
 
     Ok(parse_models(value))
+}
+
+fn build_models_request(
+    client: &reqwest::Client,
+    token: &str,
+    account_id: &str,
+) -> reqwest::RequestBuilder {
+    client
+        .get(CODEX_OAUTH_MODELS_URL)
+        .query(&[("client_version", CODEX_OAUTH_CLIENT_VERSION)])
+        .header("Authorization", format!("Bearer {token}"))
+        .header("originator", CODEX_OAUTH_ORIGINATOR)
+        .header("version", CODEX_OAUTH_CLIENT_VERSION)
+        .header("chatgpt-account-id", account_id)
+        .timeout(Duration::from_secs(CODEX_OAUTH_FETCH_TIMEOUT_SECS))
 }
 
 fn parse_models(value: Value) -> Vec<FetchedModel> {
@@ -130,6 +159,49 @@ fn truncate_body(body: String) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_oauth_model_discovery_uses_current_client_identity() {
+        let request = build_models_request(&reqwest::Client::new(), "test-token", "test-account")
+            .build()
+            .unwrap();
+        assert_eq!(request.headers()["authorization"], "Bearer test-token");
+        assert_eq!(request.headers()["chatgpt-account-id"], "test-account");
+        assert_eq!(request.headers()["originator"], "codex_cli_rs");
+        let version = request
+            .url()
+            .query_pairs()
+            .find(|(key, _)| key == "client_version")
+            .unwrap()
+            .1
+            .into_owned();
+        let parts: Vec<u32> = version
+            .split('.')
+            .map(|part| part.parse().unwrap())
+            .collect();
+        // The catalog gate can exceed a model's advertised minimal_client_version.
+        assert!(parts.as_slice() >= [0, 169, 0].as_slice());
+        assert_eq!(request.headers()["version"], version);
+        let models = parse_models(json!({"models": [
+            {"slug": "gpt-6.1-sol", "minimal_client_version": "0.153.0"},
+            {"slug": "gpt-6-sol", "minimal_client_version": "0.155.0"}
+        ]}));
+        assert_eq!(models[0].id, "gpt-6-sol");
+        assert_eq!(models[1].id, "gpt-6.1-sol");
+    }
+
+    #[test]
+    fn parse_codex_oauth_models_preserves_gpt_6_2_astra() {
+        let models = parse_models(json!({
+            "models": [
+                { "slug": "gpt-6.2-astra", "display_name": "GPT-6.2 Astra" }
+            ]
+        }));
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6.2-astra");
+        assert_eq!(models[0].owned_by.as_deref(), Some("Codex"));
+    }
 
     #[test]
     fn parse_codex_oauth_models_accepts_openai_style_data() {

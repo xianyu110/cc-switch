@@ -1,33 +1,64 @@
-import { useState } from "react";
+import { HelpTip } from "@/components/ui/help-tip";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { Save, Plus, Globe } from "lucide-react";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUpdateModelPricing } from "@/lib/query/usage";
-import { isNonNegativeDecimalString, type ModelPricing } from "@/types/usage";
+import {
+  isNonNegativeDecimalString,
+  type ModelCatalogSource,
+  type ModelPricing,
+} from "@/types/usage";
 import { ModelsDevPickerDialog } from "./ModelsDevPickerDialog";
 
 interface PricingEditModalProps {
   open: boolean;
   model: ModelPricing;
   isNew?: boolean;
+  source?: ModelCatalogSource;
+  /** 从请求详情导入时保留该请求的计价 ID。 */
+  importModelId?: string;
   onClose: () => void;
 }
 
-const PRICE_INPUT_STEP = "0.0001";
+// 目录导入的价格最多 6 位小数；步长写死成 4 位时浏览器会拦下整张表单，不能保存。
+// 数值由 handleSubmit 校验。
+const PRICE_INPUT_STEP = "any";
 
 export function PricingEditModal({
   open,
   model,
   isNew = false,
+  source,
+  importModelId,
   onClose,
 }: PricingEditModalProps) {
   const { t } = useTranslation();
   const updatePricing = useUpdateModelPricing();
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const canImport = isNew || !!importModelId;
+  const shouldFocusModelId = isNew && !model.modelId;
+  const shouldFocusDisplayName = !isNew || Boolean(model.modelId);
+  const modelIdRef = useRef<HTMLInputElement>(null);
+  const displayNameRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // 从 Radix 抽屉（Sheet）同帧切入时，commit 阶段 FocusScope 尚未清理，
+    // 原生 autoFocus 会被吞掉并落回 body；在 effect 阶段补一次聚焦。
+    const target = shouldFocusModelId
+      ? modelIdRef.current
+      : shouldFocusDisplayName
+        ? displayNameRef.current
+        : null;
+    if (target && document.activeElement !== target) {
+      target.focus();
+    }
+  }, [open, shouldFocusModelId, shouldFocusDisplayName]);
 
   const [formData, setFormData] = useState({
     modelId: model.modelId,
@@ -88,6 +119,7 @@ export function PricingEditModal({
   return (
     <FullScreenPanel
       isOpen={open}
+      trackUnsavedChanges
       title={
         isNew
           ? t("usage.addPricing", "新增定价")
@@ -98,13 +130,11 @@ export function PricingEditModal({
         <Button
           type="submit"
           form="pricing-form"
+          variant="solid"
+          size="regular"
           disabled={updatePricing.isPending}
         >
-          {isNew ? (
-            <Plus className="h-4 w-4 mr-2" />
-          ) : (
-            <Save className="h-4 w-4 mr-2" />
-          )}
+          {isNew ? <Plus className="h-4 w-4" /> : <Save className="h-4 w-4" />}
           {updatePricing.isPending
             ? t("common.saving", "保存中...")
             : isNew
@@ -113,24 +143,32 @@ export function PricingEditModal({
         </Button>
       }
     >
-      {isNew && (
-        <div className="mb-6 flex items-center justify-between gap-3 rounded-md border border-border/50 bg-muted/20 px-3 py-2.5">
-          <p className="text-xs text-muted-foreground">
-            {t(
-              "usage.modelsDevHint",
-              "无需手动填写，可从 models.dev 选择模型定价",
-            )}
-          </p>
+      {canImport && source && (
+        <div className="mb-6 flex items-center gap-2 rounded-panel border border-border bg-subtle px-3 py-2.5">
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="neutral"
+            size="compact"
             onClick={() => setIsPickerOpen(true)}
             className="shrink-0"
           >
-            <Globe className="mr-1.5 h-4 w-4" />
-            {t("usage.importFromModelsDev", "从 models.dev 导入")}
+            <Globe className="h-3.5 w-3.5" />
+            {t("usage.importFromModelsDev", {
+              source,
+              defaultValue: `从 ${source} 导入`,
+            })}
           </Button>
+          <HelpTip
+            title={t("usage.importFromModelsDev", {
+              source,
+              defaultValue: `从 ${source} 导入`,
+            })}
+          >
+            {t("usage.modelsDevHint", {
+              source,
+              defaultValue: `无需手动填写，可从 ${source} 选择模型定价`,
+            })}
+          </HelpTip>
         </div>
       )}
 
@@ -139,14 +177,16 @@ export function PricingEditModal({
           <div className="space-y-2">
             <Label htmlFor="modelId">{t("usage.modelId", "模型 ID")}</Label>
             <Input
+              ref={modelIdRef}
               id="modelId"
               value={formData.modelId}
               onChange={(e) =>
                 setFormData({ ...formData, modelId: e.target.value })
               }
               placeholder={t("usage.modelIdPlaceholder", {
-                defaultValue: "例如: claude-3-5-sonnet-20241022",
+                defaultValue: "例如: claude-sonnet-5-5",
               })}
+              autoFocus={shouldFocusModelId}
               required
             />
           </div>
@@ -157,6 +197,7 @@ export function PricingEditModal({
             {t("usage.displayName", "显示名称")}
           </Label>
           <Input
+            ref={displayNameRef}
             id="displayName"
             value={formData.displayName}
             onChange={(e) =>
@@ -165,6 +206,7 @@ export function PricingEditModal({
             placeholder={t("usage.displayNamePlaceholder", {
               defaultValue: "例如: Claude 3.5 Sonnet",
             })}
+            autoFocus={shouldFocusDisplayName}
             required
           />
         </div>
@@ -244,9 +286,11 @@ export function PricingEditModal({
         </div>
       </form>
 
-      {isNew && isPickerOpen && (
+      {canImport && source && isPickerOpen && (
         <ModelsDevPickerDialog
           open={isPickerOpen}
+          source={source}
+          targetModelId={importModelId}
           onClose={() => setIsPickerOpen(false)}
           onImported={() => {
             setIsPickerOpen(false);

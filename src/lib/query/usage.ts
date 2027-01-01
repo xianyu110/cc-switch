@@ -1,5 +1,11 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
+import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
 import { resolveUsageRange } from "@/lib/usageRange";
 import type {
   LogFilters,
@@ -10,6 +16,7 @@ import type {
 const DEFAULT_REFETCH_INTERVAL_MS = 30000;
 
 type UsageQueryOptions = {
+  enabled?: boolean;
   refetchInterval?: number | false;
   refetchIntervalInBackground?: boolean;
 };
@@ -89,6 +96,14 @@ export const usageKeys = {
       filters?.providerName ?? null,
       filters?.model ?? null,
     ] as const,
+  firstDate: (filters?: UsageScopeFilters) =>
+    [
+      ...usageKeys.all,
+      "first-date",
+      filters?.appType ?? null,
+      filters?.providerName ?? null,
+      filters?.model ?? null,
+    ] as const,
   providerStats: (
     preset: UsageRangeSelection["preset"],
     customStartDate: number | undefined,
@@ -143,10 +158,15 @@ export const usageKeys = {
   detail: (requestId: string) =>
     [...usageKeys.all, "detail", requestId] as const,
   pricing: () => [...usageKeys.all, "pricing"] as const,
-  limits: (providerId: string, appType: string) =>
-    [...usageKeys.all, "limits", providerId, appType] as const,
+  session: (appType: string, sessionId: string) =>
+    [...usageKeys.all, "session", appType, sessionId] as const,
+};
+
+// 供应商余额和套餐查询会访问上游，刷新本地用量统计时不能让它们一起失效。
+export const providerUsageKeys = {
+  all: ["provider-usage"] as const,
   script: (providerId: string, appType: string) =>
-    [...usageKeys.all, providerId, appType] as const,
+    [...providerUsageKeys.all, providerId, appType] as const,
 };
 
 /** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */
@@ -159,6 +179,8 @@ function normalizeScopeFilters(filters?: UsageScopeFilters): UsageScopeFilters {
 }
 
 // Hooks
+// 统计类查询都带 keepPreviousData：换筛选、时间范围、翻页时先留着上一份数据，
+// 新数据到了再换，不让指标闪成「…」、请求日志表塌成骨架。
 export function useUsageSummary(
   range: UsageRangeSelection,
   filters?: UsageScopeFilters,
@@ -183,6 +205,8 @@ export function useUsageSummary(
         effective.model,
       );
     },
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -210,6 +234,7 @@ export function useUsageSummaryByApp(
         filters?.model,
       );
     },
+    placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -239,6 +264,28 @@ export function useUsageTrends(
         effective.model,
       );
     },
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
+    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
+    refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
+  });
+}
+
+/** 最早有用量记录的日期，「全部」的按年热力图据此决定从哪一年画起 */
+export function useUsageFirstDate(
+  filters?: UsageScopeFilters,
+  options?: UsageQueryOptions,
+) {
+  const effective = normalizeScopeFilters(filters);
+  return useQuery({
+    queryKey: usageKeys.firstDate(effective),
+    queryFn: () =>
+      usageApi.getUsageFirstDate(
+        effective.appType,
+        effective.providerName,
+        effective.model,
+      ),
+    placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -268,6 +315,8 @@ export function useProviderStats(
         effective.model,
       );
     },
+    placeholderData: keepPreviousData,
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -297,6 +346,8 @@ export function useModelStats(
         effective.model,
       );
     },
+    placeholderData: keepPreviousData,
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -326,6 +377,8 @@ export function useRequestLogs({
       const effectiveFilters = { ...filters, ...resolveUsageRange(range) };
       return usageApi.getRequestLogs(effectiveFilters, page, pageSize);
     },
+    placeholderData: keepPreviousData,
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS, // 每30秒自动刷新
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
@@ -339,6 +392,29 @@ export function useRequestDetail(requestId: string) {
   });
 }
 
+/**
+ * 会话日志扫描（后台定时或手动同步）最近一次完成的时间（毫秒）。
+ * 默认 30 秒查询一次；用量页由统一刷新流程在扫描结束后失效重取。
+ */
+export function useSessionUsageLastSync(options?: UsageQueryOptions) {
+  return useQuery({
+    queryKey: [...usageKeys.all, "session-last-sync"] as const,
+    queryFn: () => usageApi.getSessionUsageLastSync(),
+    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
+    refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
+  });
+}
+
+/** 单个会话的用量汇总（会话阅读页头部），只数会话日志导入的行。 */
+export function useSessionUsageSummary(appType: string, sessionId: string) {
+  return useQuery({
+    queryKey: usageKeys.session(appType, sessionId),
+    queryFn: () => usageApi.getSessionUsageSummary(appType, sessionId),
+    refetchInterval: DEFAULT_REFETCH_INTERVAL_MS,
+    refetchIntervalInBackground: false,
+  });
+}
+
 export function useModelPricing() {
   return useQuery({
     queryKey: usageKeys.pricing(),
@@ -346,12 +422,8 @@ export function useModelPricing() {
   });
 }
 
-export function useProviderLimits(providerId: string, appType: string) {
-  return useQuery({
-    queryKey: usageKeys.limits(providerId, appType),
-    queryFn: () => usageApi.checkProviderLimits(providerId, appType),
-    enabled: !!providerId && !!appType,
-  });
+export function usePricingSyncConfig() {
+  return useQuery(pricingSyncConfigQueryOptions);
 }
 
 export function useUpdateModelPricing() {
@@ -375,7 +447,7 @@ export function useUpdateModelPricing() {
         params.cacheCreationCost,
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
   });
 }
@@ -386,7 +458,28 @@ export function useDeleteModelPricing() {
   return useMutation({
     mutationFn: (modelId: string) => usageApi.deleteModelPricing(modelId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
+  });
+}
+
+const grokDesktopUsageKey = ["grok-desktop-usage"] as const;
+
+export function useGrokDesktopUsageStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: grokDesktopUsageKey,
+    queryFn: usageApi.getGrokDesktopUsageStatus,
+    enabled,
+  });
+}
+
+export function useSetGrokDesktopUsageEnabled() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: usageApi.setGrokDesktopUsageEnabled,
+    // 失败也重读：多半是 hooks.json 刚被改坏，要显示原因
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: grokDesktopUsageKey }),
   });
 }
