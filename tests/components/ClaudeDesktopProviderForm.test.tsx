@@ -114,6 +114,11 @@ function renderForm(
       />
     </QueryClientProvider>,
   );
+  if (!initialData) {
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
+  }
   return { ...view, onSubmit };
 }
 

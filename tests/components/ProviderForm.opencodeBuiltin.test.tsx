@@ -186,6 +186,9 @@ describe("OpenCode built-in provider editing", () => {
         />
       </QueryClientProvider>,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     fireEvent.change(screen.getByLabelText(/opencode.providerKey/), {
       target: { value: "new-provider" },
     });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
@@ -378,6 +379,32 @@ export function QoderProviderForm({
     );
   };
 
+  const qoderEntries = [
+    { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(edition) },
+    ...PRESETS,
+  ];
+
+  const choosePreset = (id: string) => {
+    setPresetId(id);
+    if (id === QODER_ACCOUNT_PRESET_ID) return;
+    const next = PRESETS.find((entry) => entry.id === id)?.preset;
+    setCategory(next?.category ?? "custom");
+    setProxyUrl("");
+    update(formConfig(structuredClone(next?.settingsConfig)));
+    setExpanded(new Set());
+    setProviderKey(next?.providerKey ?? "");
+    form.reset({
+      name: next?.nameKey ? t(next.nameKey) : (next?.name ?? ""),
+      notes: "",
+      websiteUrl: next?.websiteUrl ?? "",
+      icon: next?.icon ?? "",
+      iconColor: next?.iconColor ?? "",
+      settingsConfig: "",
+    });
+  };
+
+  useDefaultMomoPreset(!isEdit, qoderEntries, choosePreset);
+
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
@@ -385,24 +412,7 @@ export function QoderProviderForm({
         { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(edition) },
         ...PRESETS,
       ]}
-      onPresetChange={(id) => {
-        setPresetId(id);
-        if (id === QODER_ACCOUNT_PRESET_ID) return;
-        const next = PRESETS.find((entry) => entry.id === id)?.preset;
-        setCategory(next?.category ?? "custom");
-        setProxyUrl("");
-        update(formConfig(structuredClone(next?.settingsConfig)));
-        setExpanded(new Set());
-        setProviderKey(next?.providerKey ?? "");
-        form.reset({
-          name: next?.nameKey ? t(next.nameKey) : (next?.name ?? ""),
-          notes: "",
-          websiteUrl: next?.websiteUrl ?? "",
-          icon: next?.icon ?? "",
-          iconColor: next?.iconColor ?? "",
-          settingsConfig: "",
-        });
-      }}
+      onPresetChange={choosePreset}
     />
   );
   const manageAccounts = (

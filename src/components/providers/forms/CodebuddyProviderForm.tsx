@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronRight, Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
@@ -309,6 +310,8 @@ export function CodebuddyProviderForm({
     fillModelMetadataFor(id);
   };
   const [expanded, setExpanded] = useState(false);
+
+  useDefaultMomoPreset(!initialData, PRESET_ENTRIES, choosePreset);
 
   const presetSelector = !initialData && (
     <ProviderPresetSelector

@@ -145,6 +145,9 @@ describe("CodebuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     const save = screen.getByRole("button", { name: "Add" });
     fireEvent.change(screen.getByLabelText("provider.name"), {
       target: { value: "New" },

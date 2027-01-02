@@ -39,6 +39,9 @@ async function openRow(appId: AppId) {
       />
     </QueryClientProvider>,
   );
+  fireEvent.click(
+    screen.getByRole("button", { name: "providerPreset.custom" }),
+  );
   // CodeBuddy 一张卡只有一个模型，没有「添加」按钮。
   const add = screen.queryAllByRole("button", { name: ADD_MODEL });
   if (add.length > 0) await user.click(add[0]);

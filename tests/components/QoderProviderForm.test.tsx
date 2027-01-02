@@ -93,6 +93,9 @@ const modelIds = () =>
 /** A complete custom provider, so only the field under test decides validity. */
 async function fillCustomProvider(key: string) {
   const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: "providerPreset.custom" }),
+  );
   fireEvent.change(
     screen.getByRole("textbox", { name: "opencode.providerKey" }),
     {
@@ -160,6 +163,9 @@ describe("QoderProviderForm", () => {
 
   it("creates a custom provider whose default model falls back to the first model", async () => {
     const { onSubmit, onAccountLoginChange } = setup();
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     expect(onAccountLoginChange).toHaveBeenLastCalledWith(false);
     await expectSaveBlocked(
       saveButton(),

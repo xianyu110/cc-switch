@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
@@ -592,47 +593,51 @@ export function CopilotProviderForm({
     for (const id of added) fillModelMetadataFor(id, true);
   };
 
+  const choosePreset = (id: string) => {
+    setPresetId(id);
+    const next =
+      id === COPILOT_OFFICIAL_PRESET_ID
+        ? copilotOfficialPreset
+        : id === "custom"
+          ? undefined
+          : copilotProviderPresets[Number(id)];
+    setCategory(next?.category ?? "custom");
+    setOfficialModel("");
+    setReasoningEffort("");
+    setProxyUrl("");
+    const nextConnection: Connection =
+      next && "provider" in next.settingsConfig
+        ? structuredClone({
+            provider: next.settingsConfig.provider,
+            models: next.settingsConfig.models,
+          })
+        : emptyCopilotByokConfig();
+    const nextId =
+      next && id !== COPILOT_OFFICIAL_PRESET_ID ? next.providerKey : "";
+    setCardId(nextId);
+    updateConnection(
+      nextConnection,
+      resetConnection(nextConnection),
+      nextId || "custom",
+    );
+    setFetchedModels([]);
+    form.reset({
+      name: next?.nameKey ? t(next.nameKey) : (next?.name ?? ""),
+      notes: "",
+      websiteUrl: next?.websiteUrl ?? "",
+      icon: next?.icon ?? "",
+      iconColor: next?.iconColor ?? "",
+      settingsConfig: "",
+    });
+  };
+
+  useDefaultMomoPreset(!isEdit, PRESETS, choosePreset);
+
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESETS}
-      onPresetChange={(id) => {
-        setPresetId(id);
-        const next =
-          id === COPILOT_OFFICIAL_PRESET_ID
-            ? copilotOfficialPreset
-            : id === "custom"
-              ? undefined
-              : copilotProviderPresets[Number(id)];
-        setCategory(next?.category ?? "custom");
-        setOfficialModel("");
-        setReasoningEffort("");
-        setProxyUrl("");
-        const nextConnection: Connection =
-          next && "provider" in next.settingsConfig
-            ? structuredClone({
-                provider: next.settingsConfig.provider,
-                models: next.settingsConfig.models,
-              })
-            : emptyCopilotByokConfig();
-        const nextId =
-          next && id !== COPILOT_OFFICIAL_PRESET_ID ? next.providerKey : "";
-        setCardId(nextId);
-        updateConnection(
-          nextConnection,
-          resetConnection(nextConnection),
-          nextId || "custom",
-        );
-        setFetchedModels([]);
-        form.reset({
-          name: next?.nameKey ? t(next.nameKey) : (next?.name ?? ""),
-          notes: "",
-          websiteUrl: next?.websiteUrl ?? "",
-          icon: next?.icon ?? "",
-          iconColor: next?.iconColor ?? "",
-          settingsConfig: "",
-        });
-      }}
+      onPresetChange={choosePreset}
     />
   );
 

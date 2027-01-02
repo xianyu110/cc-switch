@@ -655,8 +655,15 @@ export function CodexFormFields({
 
   // 父 → 子：仅当 prop 数据真的变化（预设切换 / 编辑加载）时才重建 rowId；
   // 同 shape 时保留现有 rowId，避免编辑过程中焦点丢失。
+  const initialCatalogModelsRef = useRef(catalogModels);
   useEffect(() => {
-    const models = orderCatalogModels(catalogModels);
+    // 挂载时（含 StrictMode 重跑）初始 state 已经把旧卡的默认模型挪到第一行。
+    // 之后预设切换时 `codexModel` 可能还是上一个预设的默认模型，所以按传入顺序重建，
+    // 默认模型挪到第一行交给下面跟随 `codexModel` 的 effect。
+    if (catalogModels === initialCatalogModelsRef.current) {
+      return;
+    }
+    const models = catalogModels;
     setCatalogRows((current) => {
       if (catalogRowsMatchModels(current, models)) return current;
       return models.map((m) => createCatalogRow(m));

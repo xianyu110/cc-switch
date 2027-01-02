@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { Button } from "@/components/ui/button";
 import {
   Form,
@@ -355,6 +356,28 @@ export function GrokBuildProviderForm({
       setIsPartner(false);
       setPartnerPromotionKey(undefined);
       setPresetEndpoints([]);
+      // 新增时从默认的 MomoAI 改回自定义，恢复空白表单
+      if (!initialData) {
+        const blank = parseGrokBuildConfig(undefined, undefined);
+        form.reset({
+          name: blank.name,
+          websiteUrl: "",
+          notes: "",
+          settingsConfig: JSON.stringify({
+            config: buildGrokBuildConfig(blank),
+          }),
+          icon: "",
+          iconColor: "",
+        });
+        setProfile(blank.model);
+        setUpstreamModel(blank.upstreamModel ?? blank.model);
+        setBaseUrl(blank.baseUrl);
+        setApiKey(blank.apiKey);
+        setContextWindow(String(blank.contextWindow));
+        const nextRaw = buildGrokBuildConfig(blank);
+        setRawConfig(nextRaw);
+        projectGrokDraft(nextRaw);
+      }
       return;
     }
 
@@ -534,6 +557,8 @@ export function GrokBuildProviderForm({
 
     await onSubmit(payload);
   };
+
+  useDefaultMomoPreset(!initialData, grokPresetEntries, handlePresetChange);
 
   const presetSelector = !initialData && (
     <ProviderPresetSelector

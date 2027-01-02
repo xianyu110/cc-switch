@@ -10,6 +10,7 @@ import { useForm, useWatch, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
@@ -2834,6 +2835,8 @@ function ProviderFormFull({
       )}
     />
   );
+
+  useDefaultMomoPreset(!initialData, presetEntries, handlePresetChange);
 
   const presetSelector = !initialData && (
     <ProviderPresetSelector

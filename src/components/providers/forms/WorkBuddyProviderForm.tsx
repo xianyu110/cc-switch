@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import { providersApi, type WorkBuddyModelOwner } from "@/lib/api/providers";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
@@ -462,6 +463,8 @@ export function WorkBuddyProviderForm({
       settingsConfig: JSON.stringify(next),
     });
   };
+
+  useDefaultMomoPreset(!initialData, PRESET_ENTRIES, choosePreset);
 
   const presetSelector = !initialData && (
     <ProviderPresetSelector

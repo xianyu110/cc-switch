@@ -518,6 +518,9 @@ describe("KimiProviderForm", () => {
         />
       </QueryClientProvider>,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     const save = screen.getByRole("button", { name: "Save" });
     const missing = [
       "opencode.providerKeyRequired",
@@ -602,6 +605,9 @@ describe("KimiProviderForm", () => {
           onCancel={() => {}}
         />
       </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
     );
     fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
       target: { value: "acme" },

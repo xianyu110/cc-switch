@@ -84,6 +84,9 @@ describe("GrokBuildProviderForm", () => {
         onCancel={() => {}}
       />,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
 
     const nameInput =
       container.querySelector<HTMLInputElement>('input[name="name"]');
@@ -223,6 +226,9 @@ context_window = 500000
         onSubmit={onSubmit}
         onCancel={() => {}}
       />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
     );
     const save = screen.getByRole("button", { name: "Save" });
     const type = (selector: string, value: string) =>

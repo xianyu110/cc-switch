@@ -317,6 +317,9 @@ describe("WorkBuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     const save = screen.getByRole("button", { name: "Add" });
     await expectSaveBlocked(
       save,
@@ -538,6 +541,9 @@ describe("WorkBuddyProviderForm", () => {
         onSubmit={submit}
         onCancel={() => {}}
       />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
     );
     const save = screen.getByRole("button", { name: "Add" });
     const key = screen.getByLabelText(/opencode.providerKey/);
