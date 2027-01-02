@@ -2,101 +2,273 @@ name: Cross-platform unsigned build
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave empty to read v<version> from src-tauri/tauri.conf.json)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    name: Resolve release version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version from tauri.conf.json
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          test -n "$version"
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="v${version}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$version tag=$tag"
+
   windows:
     name: Windows x86_64
+    needs: prepare
     runs-on: windows-2022
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: pnpm/action-setup@v4
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
-          version: 10.12.3
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        shell: bash
+        run: |
+          corepack enable
+          corepack install
+          pnpm --version
       - run: pnpm install --frozen-lockfile
       - name: Build unsigned Windows bundles
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          pnpm tauri build
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Tauri returned $LASTEXITCODE because updater signing is not configured; continuing with unsigned bundles."
-            $global:LASTEXITCODE = 0
-          }
+          $ErrorActionPreference = 'Stop'
+          $unsignedCfg = Join-Path $env:RUNNER_TEMP 'tauri-unsigned.json'
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path $unsignedCfg -Encoding UTF8
+          pnpm tauri build --bundles msi --config $unsignedCfg
           $msi = Get-ChildItem src-tauri/target/release/bundle/msi -Filter *.msi -Recurse | Select-Object -First 1
           $exe = Get-Item src-tauri/target/release/cc-switch.exe
           if ($null -eq $msi -or $null -eq $exe) { throw 'Windows bundles were not generated' }
           New-Item -ItemType Directory -Force -Path artifacts/portable | Out-Null
           Copy-Item $exe.FullName artifacts/portable/cc-switch.exe
           Set-Content artifacts/portable/portable.ini "portable=true`narch=x86_64" -Encoding UTF8
-          Compress-Archive -Path artifacts/portable/* -DestinationPath artifacts/CC-Switch-v3.16.5-Windows-Portable.zip -Force
-          Copy-Item $msi.FullName artifacts/CC-Switch-v3.16.5-Windows.msi
+          Compress-Archive -Path artifacts/portable/* -DestinationPath "artifacts/CC-Switch-$($env:RELEASE_TAG)-Windows-Portable.zip" -Force
+          Copy-Item $msi.FullName "artifacts/CC-Switch-$($env:RELEASE_TAG)-Windows.msi"
+          Remove-Item -Recurse -Force artifacts/portable
       - uses: actions/upload-artifact@v4
         with:
-          name: cc-switch-v3.16.5-windows-x86_64
+          name: cc-switch-${{ needs.prepare.outputs.tag }}-windows-x86_64
           path: artifacts/*
+          if-no-files-found: error
 
   linux:
     name: Linux x86_64
+    needs: prepare
     runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: pnpm/action-setup@v4
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
-          version: 10.12.3
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
       - name: Install Linux dependencies
         run: |
+          set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config curl wget file patchelf rpm libssl-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file patchelf rpm libssl-dev elfutils xdg-utils \
+            libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          pnpm --version
       - run: pnpm install --frozen-lockfile
       - name: Build unsigned Linux bundles
         shell: bash
+        env:
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*.so*;libXcursor.so*;libxkbcommon.so*"
         run: |
-          set +e
-          pnpm tauri build --bundles appimage,deb,rpm
-          code=$?
-          set -e
-          if [ "$code" -ne 0 ]; then
-            echo "Tauri returned $code because updater signing is not configured; continuing with unsigned bundles."
-          fi
+          set -euo pipefail
+          unsigned_cfg="$RUNNER_TEMP/tauri-unsigned.json"
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$unsigned_cfg"
+          pnpm tauri build --bundles appimage,deb,rpm --config "$unsigned_cfg"
           mkdir -p artifacts
           appimage=$(find src-tauri/target/release/bundle -type f -name '*.AppImage' | head -1)
           deb=$(find src-tauri/target/release/bundle -type f -name '*.deb' | head -1)
           rpm=$(find src-tauri/target/release/bundle -type f -name '*.rpm' | head -1)
-          [ -n "$appimage" ] && cp "$appimage" artifacts/CC-Switch-v3.16.5-Linux-x86_64.AppImage
-          [ -n "$deb" ] && cp "$deb" artifacts/CC-Switch-v3.16.5-Linux-x86_64.deb
-          [ -n "$rpm" ] && cp "$rpm" artifacts/CC-Switch-v3.16.5-Linux-x86_64.rpm
+          [ -n "$appimage" ] && cp "$appimage" "artifacts/CC-Switch-${RELEASE_TAG}-Linux-x86_64.AppImage"
+          [ -n "$deb" ] && cp "$deb" "artifacts/CC-Switch-${RELEASE_TAG}-Linux-x86_64.deb"
+          [ -n "$rpm" ] && cp "$rpm" "artifacts/CC-Switch-${RELEASE_TAG}-Linux-x86_64.rpm"
+          ls -lh artifacts/
           test -n "$(find artifacts -type f -print -quit)"
       - uses: actions/upload-artifact@v4
         with:
-          name: cc-switch-v3.16.5-linux-x86_64
+          name: cc-switch-${{ needs.prepare.outputs.tag }}-linux-x86_64
           path: artifacts/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS aarch64
+    needs: prepare
+    runs-on: macos-15
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: aarch64-apple-darwin
+      - name: Setup pnpm
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          pnpm --version
+      - run: pnpm install --frozen-lockfile
+      - name: Build ad-hoc signed macOS bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          unsigned_cfg="$RUNNER_TEMP/tauri-unsigned.json"
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$unsigned_cfg"
+          pnpm tauri build --target aarch64-apple-darwin --bundles app --config "$unsigned_cfg"
+          app_path=$(find src-tauri/target/aarch64-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' -type d | head -1)
+          if [ -z "$app_path" ]; then
+            echo "macOS .app bundle was not generated" >&2
+            exit 1
+          fi
+          codesign --force --deep --sign - "$app_path"
+          mkdir -p artifacts
+          ditto -c -k --sequesterRsrc --keepParent "$app_path" "artifacts/CC-Switch-${RELEASE_TAG}-macOS-aarch64.zip"
+          tar -czf "artifacts/CC-Switch-${RELEASE_TAG}-macOS-aarch64.app.tar.gz" -C "$(dirname "$app_path")" "$(basename "$app_path")"
+          dmg_stage="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$dmg_stage"
+          mkdir -p "$dmg_stage"
+          ditto "$app_path" "$dmg_stage/CC Switch.app"
+          ln -s /Applications "$dmg_stage/Applications"
+          hdiutil create -volname "CC Switch" -srcfolder "$dmg_stage" -ov -format UDZO "artifacts/CC-Switch-${RELEASE_TAG}-macOS-aarch64.dmg"
+          rm -rf "$dmg_stage"
+          ls -lh artifacts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cc-switch-${{ needs.prepare.outputs.tag }}-macos-aarch64
+          path: artifacts/*
+          if-no-files-found: error
 
   publish:
-    name: Upload Windows and Linux assets to v3.16.5
-    needs: [windows, linux]
+    name: Publish release assets
+    needs: [prepare, windows, linux, macos]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: cc-switch-v3.16.5-*
+          pattern: cc-switch-${{ needs.prepare.outputs.tag }}-*
           path: release-assets
           merge-multiple: true
-      - name: Upload assets to existing prerelease
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Write release notes
+        shell: bash
+        run: |
+          cat <<'EOF' > "$RUNNER_TEMP/release-notes.md"
+          ## 变更说明
+
+          - 同步上游至 `__RELEASE_TAG__`，保留并扩展 MomoAI 兼容网关预设（`https://momoai.asia/v1`），移除原版赞助商广告与返利推广参数。
+          - 移除应用内及文档中指向原版官网的入口，自动更新地址已指向本仓库。
+
+          ## 构建产物
+
+          - macOS Apple Silicon (aarch64)：`DMG`、`ZIP`、`app.tar.gz`（ad-hoc 签名，无 Apple Developer 公证）
+          - Windows x86_64：`MSI` 安装包与 `Portable.zip` 便携版（未签名）
+          - Linux x86_64：`AppImage`、`DEB`、`RPM`（未签名）
+          - `SHA256SUMS.txt` 校验文件
+
+          如果 macOS 提示“应用已损坏”或无法验证开发者，将 App 拖入“应用程序”后在终端执行：
+
+          ```bash
+          xattr -dr com.apple.quarantine "/Applications/CC Switch.app"
+          open "/Applications/CC Switch.app"
+          ```
+
+          > 说明：当前仓库未配置 Apple Developer、Windows 代码签名及 Tauri Updater 私钥，因此本版本为未签名 / ad-hoc 签名构建，不包含 `.sig` 签名文件与 `latest.json`。
+          EOF
+          sed -i "s|__RELEASE_TAG__|${RELEASE_TAG}|g" "$RUNNER_TEMP/release-notes.md"
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.16.5
-          prerelease: true
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ${{ needs.prepare.outputs.tag }}
+          prerelease: ${{ inputs.prerelease }}
+          body_path: ${{ runner.temp }}/release-notes.md
           files: release-assets/*

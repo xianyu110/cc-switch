@@ -6,10 +6,10 @@
 
 **Alterne provedores de API com um clique e gerencie MCP, Skills e Prompts em um só lugar — chega de editar manualmente arquivos JSON / TOML / YAML.**
 
-[![Versão](https://img.shields.io/github/v/release/farion1231/cc-switch?color=blue&label=version)](https://github.com/farion1231/cc-switch/releases)
-[![Plataforma](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/farion1231/cc-switch/releases)
+[![Versão](https://img.shields.io/github/v/release/xianyu110/cc-switch?color=blue&label=version)](https://github.com/xianyu110/cc-switch/releases)
+[![Plataforma](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/xianyu110/cc-switch/releases)
 [![Feito com Tauri](https://img.shields.io/badge/built%20with-Tauri%202-orange.svg)](https://tauri.app/)
-[![Downloads](https://img.shields.io/github/downloads/farion1231/cc-switch/total)](https://github.com/farion1231/cc-switch/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/xianyu110/cc-switch/total)](https://github.com/xianyu110/cc-switch/releases/latest)
 
 <a href="https://trendshift.io/repositories/15372" target="_blank"><img src="https://trendshift.io/api/badge/repositories/15372" alt="farion1231%2Fcc-switch | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 <a href="https://www.star-history.com/#farion1231/cc-switch&Date"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=farion1231/cc-switch&theme=dark" /><img alt="Star History Rank" src="https://api.star-history.com/badge?repo=farion1231/cc-switch" width="196" height="55" /></picture></a>
@@ -72,7 +72,7 @@ O **CC Switch** reúne tudo isso em um único aplicativo desktop: escolha uma pr
 
 ### Usuários do Windows
 
-Baixe o instalador mais recente `CC-Switch-v{version}-Windows.msi` ou a versão portátil `CC-Switch-v{version}-Windows-Portable.zip` na página de [Releases](https://github.com/farion1231/cc-switch/releases). No Windows para ARM, baixe `CC-Switch-v{version}-Windows-arm64.msi` ou `CC-Switch-v{version}-Windows-arm64-Portable.zip`.
+Baixe o instalador mais recente `CC-Switch-v{version}-Windows.msi` ou a versão portátil `CC-Switch-v{version}-Windows-Portable.zip` na página de [Releases](https://github.com/xianyu110/cc-switch/releases). No Windows para ARM, baixe `CC-Switch-v{version}-Windows-arm64.msi` ou `CC-Switch-v{version}-Windows-arm64-Portable.zip`.
 
 ### Usuários do macOS
 
@@ -90,7 +90,7 @@ brew upgrade --cask cc-switch
 
 **Método 2: Download manual**
 
-Baixe `CC-Switch-v{version}-macOS.dmg` (recomendado) ou `.zip` na página de [Releases](https://github.com/farion1231/cc-switch/releases). É uma compilação Universal que roda nativamente em Macs com Apple Silicon e Intel.
+Baixe `CC-Switch-v{version}-macOS.dmg` (recomendado) ou `.zip` na página de [Releases](https://github.com/xianyu110/cc-switch/releases). É uma compilação Universal que roda nativamente em Macs com Apple Silicon e Intel.
 
 > **Nota**: o CC Switch para macOS é assinado e notarizado pela Apple. Você pode instalá-lo e abri-lo diretamente.
 
@@ -104,7 +104,7 @@ paru -S cc-switch-bin
 
 ### Usuários do Linux
 
-Baixe a versão mais recente para Linux na página de [Releases](https://github.com/farion1231/cc-switch/releases):
+Baixe a versão mais recente para Linux na página de [Releases](https://github.com/xianyu110/cc-switch/releases):
 
 - `CC-Switch-v{version}-Linux-x86_64.deb` / `-Linux-arm64.deb` (Debian/Ubuntu)
 - `CC-Switch-v{version}-Linux-x86_64.rpm` / `-Linux-arm64.rpm` (Fedora e outras distribuições RPM que trazem WebKitGTK 4.1)
