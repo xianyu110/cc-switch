@@ -244,7 +244,9 @@ jobs:
           cat <<'EOF' > "$RUNNER_TEMP/release-notes.md"
           ## 变更说明
 
-          - 同步上游至 `__RELEASE_TAG__`，保留并扩展 MomoAI 兼容网关预设（`https://momoai.asia/v1`），移除原版赞助商广告与返利推广参数。
+          - 去掉各工具预设里的第三方平台，保留 MomoAI（`https://momoai.asia`）。
+          - 新增供应商时默认选中并套用 MomoAI 预设，MomoAI 排在预设列表前面。
+          - 基于上游 v4.0.67，保留 MomoAI 兼容网关预设，不含原版赞助商广告与返利推广参数。
           - 移除应用内及文档中指向原版官网的入口，自动更新地址已指向本仓库。
 
           ## 构建产物
