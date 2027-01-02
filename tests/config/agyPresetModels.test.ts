@@ -17,10 +17,12 @@ const withModels = geminiProviderPresets.filter((preset) => preset.agyModels);
 describe("Antigravity preset models", () => {
   it("adds a gateway model table with thinking levels, default model first", () => {
     const packy = geminiProviderPresets.find(
-      (preset) => preset.name === "PackyCode",
+      (preset) => preset.name === "Gemini API",
     )!;
     expect(agyPresetSettings(packy)).toMatchObject({
-      env: { GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.net" },
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com",
+      },
       gateway: {
         models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
         defaultModel: "gemini-4-hydrogen",

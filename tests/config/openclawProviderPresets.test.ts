@@ -7,12 +7,19 @@ import {
 
 describe("rebaseOpenClawSuggestedDefaults", () => {
   it("registers the models saved in the form, keeping preset aliases", () => {
-    const preset = openclawProviderPresets.find(
-      (item) => item.name === "OpenRouter",
-    );
+    const suggestedDefaults = {
+      model: {
+        primary: "openrouter/anthropic/claude-opus-5.5",
+        fallbacks: ["openrouter/anthropic/claude-sonnet-5.5"],
+      },
+      modelCatalog: {
+        "openrouter/anthropic/claude-opus-5.5": { alias: "Opus" },
+        "openrouter/anthropic/claude-sonnet-5.5": { alias: "Sonnet" },
+      },
+    };
 
     const defaults = rebaseOpenClawSuggestedDefaults(
-      preset!.suggestedDefaults!,
+      suggestedDefaults,
       "my-or",
       ["anthropic/claude-sonnet-5.5", "stealth/ox-alpha"],
     );
@@ -26,15 +33,11 @@ describe("rebaseOpenClawSuggestedDefaults", () => {
       fallbacks: [],
     });
 
-    const kept = rebaseOpenClawSuggestedDefaults(
-      preset!.suggestedDefaults!,
-      "my-or",
-      [
-        "stealth/ox-alpha",
-        "anthropic/claude-sonnet-5.5",
-        "anthropic/claude-opus-5.5",
-      ],
-    );
+    const kept = rebaseOpenClawSuggestedDefaults(suggestedDefaults, "my-or", [
+      "stealth/ox-alpha",
+      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-opus-5.5",
+    ]);
     expect(kept.model).toEqual({
       primary: "my-or/anthropic/claude-opus-5.5",
       fallbacks: ["my-or/anthropic/claude-sonnet-5.5"],

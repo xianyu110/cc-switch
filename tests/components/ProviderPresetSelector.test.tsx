@@ -357,11 +357,7 @@ describe("preset families", () => {
       kind: "single",
       dimension: "region",
     });
-    // 两维都没写：用域名区分
-    expect(layoutOf(claude, "sudocode")).toEqual({
-      kind: "single",
-      dimension: null,
-    });
+    // 两维都没写、用域名区分的 SudoCode 属于已去掉的第三方平台，不再断言
     expect(presetVersionLayout(tencentPartial)).toEqual({ kind: "list" });
   });
 

@@ -43,16 +43,12 @@ describe("workbuddyProviderPresets", () => {
     }
   });
 
-  it("offers FastAIToken over Chat Completions", () => {
-    const preset = workbuddyProviderPresets.find(
-      (p) => p.name === "FastAIToken",
-    )!;
-    expect(preset.settingsConfig.url).toBe(
-      "https://www.fastaitoken.com/v1/chat/completions",
+  it("offers MomoAI over Chat Completions", () => {
+    const preset = workbuddyProviderPresets.find((p) => p.name === "MomoAI")!;
+    expect(preset.settingsConfig.url).toMatch(
+      /^https:\/\/momoai\.asia\/v1\/chat\/completions$/,
     );
-    expect(preset.settingsConfig.models.map((model) => model.id)).toEqual([
-      "gpt-6.2-sol",
-    ]);
+    expect(preset.settingsConfig.models.length).toBeGreaterThan(0);
   });
 
   it("adds WorkBuddy-only Chat presets without repeating a Pi one", () => {
@@ -72,14 +68,9 @@ describe("workbuddyProviderPresets", () => {
   });
 
   it("takes links from the existing presets", () => {
-    const packy = byName("PackyCode");
-    const pi = piProviderPresets.find((p) => p.name === "PackyCode")!;
-    expect(packy.settingsConfig.url).toBe(
-      "https://www.packyapi.net/v1/chat/completions",
-    );
-    expect(packy.apiKeyUrl).toBe(pi.apiKeyUrl);
-    expect(packy.partnerPromotionKey).toBeUndefined();
-    expect(byName("PatewayAI").partnerPromotionKey).toBeUndefined();
+    const momo = byName("MomoAI");
+    expect(momo.settingsConfig.url).toContain("momoai.asia");
+    expect(momo.partnerPromotionKey).toBeUndefined();
   });
 
   it("labels every version of a vendor that has several", () => {
@@ -90,11 +81,8 @@ describe("workbuddyProviderPresets", () => {
       labels.set(family, [...(labels.get(family) ?? []), label]);
     }
     for (const [family, list] of labels) {
-      // SudoCode 两个站点用域名区分
-      if (family === "sudocode") continue;
       expect(new Set(list).size, family).toBe(list.length);
     }
-    expect(labels.get("opencode")).toHaveLength(2);
     expect(labels.get("stepfun")).toHaveLength(4);
   });
 

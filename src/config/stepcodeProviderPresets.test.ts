@@ -11,7 +11,7 @@ describe("stepcodeProviderPresets", () => {
       "openai-responses",
       "anthropic-messages",
     ]);
-    expect(stepcodeProviderPresets.length).toBeGreaterThanOrEqual(50);
+    expect(stepcodeProviderPresets.length).toBeGreaterThanOrEqual(40);
 
     for (const preset of stepcodeProviderPresets) {
       expect(STEPCODE_API_FORMATS).toContain(preset.settingsConfig.api);

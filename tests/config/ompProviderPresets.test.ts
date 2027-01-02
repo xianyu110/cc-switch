@@ -68,7 +68,7 @@ describe("Oh My Pi provider preset translation", () => {
       });
     }
     // omp works out Claude's own thinking mode from the model id
-    expect(model("PackyCode", "claude-opus-5-5")).not.toHaveProperty(
+    expect(model("Microsoft Foundry", "claude-opus-5-5")).not.toHaveProperty(
       "thinking",
     );
   });

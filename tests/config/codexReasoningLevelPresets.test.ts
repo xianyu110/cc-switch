@@ -182,17 +182,11 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["Zhipu GLM en", "glm-5.3", ["low", "high", "max"], "max"],
     // SiliconFlow .com 的 M3：平台级 enable_thinking 布尔开关（后端按平台
     // 推断兜底），M3 官方可关思考 → 两态
-    ["SiliconFlow en", "MiniMaxAI/MiniMax-M3", ["none", "high"]],
     // SiliconFlow .cn：平台仅 high/max，显式 high 与预设配置一致。
-    ["SiliconFlow", "deepseek-ai/DeepSeek-V4-Flash", ["high", "max"], "high"],
     // 聚合平台尚未确认新 GLM 的开关/effort；单档不下发推理控制参数。
-    ["AtlasCloud", "zai-org/glm-5.3", ["high"]],
-    ["Novita AI", "zai-org/glm-5.3", ["high"]],
     // Groq gpt-oss（Chat 路由）：平台声明的 reasoning_effort 枚举
     // low/medium/high（console.groq.com/docs/reasoning，2026-10-14），含 high，
     // 无需显式默认
-    ["Groq", "openai/gpt-oss-120b", ["low", "medium", "high"]],
-    ["Groq", "openai/gpt-oss-20b", ["low", "medium", "high"]],
     // SambaNova（native Responses）：OpenAPI 声明 reasoning_effort 枚举
     // low/medium/high（无 none）；MiniMax-M3 的 effort 只是思考开关，只列 high
     ["SambaNova", "MiniMax-M3", ["high"]],
@@ -262,10 +256,6 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // models.dev 的 reasoning_options 声明发 reasoning_effort（provider/
     // transform.ts）——GLM5.3 两款有 low/high/max，Kimi K3.1 Pro 仅 max。
     // 代理转换层按同一张表逐模型钳制；GLM 默认 high 与预设配置一致。
-    ["OpenCode Go", "glm-5.3", ["low", "high", "max"], "high"],
-    ["OpenCode Go", "glm-5.3-flash", ["low", "high", "max"], "high"],
-    ["OpenCode Go", "kimi-k3.1-pro", ["max"]],
-    ["OpenCode Go", "deepseek-v4.1-flash", ["low", "high", "max"]],
     // 千问官方 Codex 页只发布一份 model-catalog.local.json，且该元数据段落
     // 位于套餐分页之前（help.aliyun.com/zh/model-studio/codex，2026-09-08
     // 核对）：qwen3.8-max 档位 low/medium/xhigh、默认 xhigh（≠ 模板回落的
@@ -305,15 +295,6 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // model-apis/reasoning（2026-10-14）。GLM-5.3 系 none 按 low 处理（假关）
     // 故不列 none；V4.1 Flash 不支持 low；Kimi K3 API 默认 max，四款都显式
     // high 与 config.toml 一致
-    ["Baseten", "zai-org/GLM-5.3", ["low", "high", "max"], "high"],
-    ["Baseten", "moonshotai/Kimi-K3", ["none", "low", "high", "max"], "high"],
-    ["Baseten", "zai-org/GLM-5.3-Flash", ["low", "high", "max"], "high"],
-    [
-      "Baseten",
-      "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-      ["none", "high", "max"],
-      "high",
-    ],
     // Meta Model API（原生 Responses 直连）：dev.meta.ai/docs/models.md 与
     // reasoning.md（2026-10-14）。两款常开思考，none 返回 400 故不列；
     // minimal 到 max 全支持
@@ -330,72 +311,15 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // DeepInfra（原生 Responses 直连）：平台无逐模型档位声明
     //（docs.deepinfra.com/chat/reasoning.md，2026-10-14），退回厂商官方档位，
     // 同 DeepSeek / Kimi / Zhipu GLM 直连预设
-    [
-      "DeepInfra",
-      "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-      ["low", "high", "max"],
-    ],
-    ["DeepInfra", "moonshotai/Kimi-K3", ["low", "high", "max"]],
-    ["DeepInfra", "zai-org/GLM-5.3", ["low", "high", "max"]],
     // Vercel AI Gateway（原生 Responses 直连）：GET ai-gateway.vercel.sh/codex/
     // v1/models 的 supported_reasoning_levels（2026-10-14）；GPT-6 Astra /
     // 6.2 Sol（2026-12-07）另声明的 ultra 不放
-    [
-      "Vercel AI Gateway",
-      "openai/gpt-6-astra",
-      ["low", "medium", "high", "xhigh", "max"],
-    ],
-    [
-      "Vercel AI Gateway",
-      "openai/gpt-6.2-sol",
-      ["low", "medium", "high", "xhigh", "max"],
-    ],
-    [
-      "Vercel AI Gateway",
-      "openai/gpt-6-luna",
-      ["low", "medium", "high", "xhigh", "max"],
-    ],
-    [
-      "Vercel AI Gateway",
-      "anthropic/claude-sonnet-5.5",
-      ["low", "medium", "high", "xhigh"],
-    ],
-    [
-      "Vercel AI Gateway",
-      "anthropic/claude-opus-5.5",
-      ["low", "medium", "high", "xhigh"],
-    ],
     // Vercel Token Pass：同一接口（2026-12-19）
-    ["Vercel Token Pass", "zai/glm-5.3", ["low", "medium", "high", "xhigh"]],
-    [
-      "Vercel Token Pass",
-      "zai/glm-5.3-flash",
-      ["low", "medium", "high", "xhigh"],
-    ],
-    [
-      "Vercel Token Pass",
-      "moonshotai/kimi-k3.1-pro",
-      ["low", "medium", "high", "xhigh"],
-    ],
-    [
-      "Vercel Token Pass",
-      "deepseek/deepseek-v4.1-flash",
-      ["low", "medium", "high", "xhigh"],
-    ],
     // Nebius Token Factory（原生 Responses 直连）：平台不按模型声明档位，
     // Responses 的 reasoning.effort 枚举无 max（api.tokenfactory.nebius.com/
     // openapi.json，2026-10-14），实测前只钉单档 high
-    ["Nebius Token Factory", "zai-org/GLM-5.3", ["high"]],
-    ["Nebius Token Factory", "zai-org/GLM-5.3-Flash", ["high"]],
-    ["Nebius Token Factory", "moonshotai/Kimi-K3", ["high"]],
-    ["Nebius Token Factory", "moonshotai/Kimi-K2.7-Code", ["high"]],
-    ["Nebius Token Factory", "deepseek-ai/DeepSeek-V4.1-Flash", ["high"]],
     // Hugging Face（Chat 路由，不下发推理参数）：router.huggingface.co/v1/models
     // 不按模型声明思考开关与档位（2026-10-14），上游钉 :baseten，只钉单档 high
-    ["Hugging Face", "zai-org/GLM-5.3:baseten", ["high"]],
-    ["Hugging Face", "zai-org/GLM-5.3-Flash:baseten", ["high"]],
-    ["Hugging Face", "moonshotai/Kimi-K3:baseten", ["high"]],
-    ["Hugging Face", "deepseek-ai/DeepSeek-V4.1-Flash-1017:baseten", ["high"]],
     // Fireworks AI（原生 Responses 直连）：Kimi K3 / DeepSeek V4.1 Flash 取 Chat
     // API 参考逐模型说明（docs.fireworks.ai/api-reference/post-chatcompletions，
     // 2026-10-14），GLM 5.3 / 5.3 Flash 参考未写，取 Pi 内置目录与 z.ai 官方
@@ -441,8 +365,6 @@ describe("Codex preset pre-filled reasoning levels", () => {
     // 无表不发 reasoning_effort）。ModelScope 是否透传思考字段未证实，不造
     // 两态假开关。
     const UNFILLED: Array<[string, string]> = [
-      ["OpenCode Go", "mimo-v2.6-pro"],
-      ["ModelScope", "ZhipuAI/GLM-5.2"],
       // StepFun 无后缀 3.5-flash：官方未暴露 effort，单一常开思考态
       ["StepFun", "step-3.5-flash"],
       ["StepFun en", "step-3.5-flash"],

@@ -665,7 +665,7 @@ describe("WorkBuddyProviderForm", () => {
       kimi: { id: "kimi", name: "My Kimi", settingsConfig: existing },
     });
     setWorkBuddyModelOwners([
-      { id: "kimi-k3.1-pro", owner: "kimi" },
+      { id: "glm-5.4", owner: "kimi" },
       { id: "glm-5.3", owner: null },
     ]);
     const submit = vi.fn();
@@ -687,8 +687,7 @@ describe("WorkBuddyProviderForm", () => {
         client.getQueryData(["workbuddy", "modelOwners", "cn"]),
       ).toBeDefined(),
     );
-    // OpenCode 的 Go 和 Zen 合成一行，默认选 Go；图标的 <title> 也叫 OpenCode，排除掉
-    fireEvent.click(screen.getByText("OpenCode", { ignore: "title" }));
+    fireEvent.click(screen.getByText("Zhipu GLM", { ignore: "title" }));
 
     expect(
       await screen.findByText("workbuddy.form.presetModelsSkipped"),
@@ -696,13 +695,13 @@ describe("WorkBuddyProviderForm", () => {
     const ids = screen
       .getAllByLabelText("opencode.modelId")
       .map((input) => (input as HTMLInputElement).value);
-    expect(ids).not.toContain("kimi-k3.1-pro");
+    expect(ids).not.toContain("glm-5.4");
     expect(ids).not.toContain("glm-5.3");
     expect(ids).toContain("glm-5.3-flash");
     // 名称留空，占位提示写的是厂商标签
     expect(screen.getAllByLabelText("opencode.modelName")[0]).toHaveAttribute(
       "placeholder",
-      "OpenCode Go",
+      "Zhipu GLM",
     );
 
     fireEvent.change(screen.getByLabelText("API Key"), {

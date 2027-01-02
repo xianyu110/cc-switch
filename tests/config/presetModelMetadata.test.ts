@@ -15,7 +15,6 @@ import {
   isGptModelId,
   resolveModelMetadata,
 } from "@/lib/modelMetadata";
-import type { ModelsDevResponse } from "@/lib/modelsDev";
 
 describe("preset model metadata sources", () => {
   it("carries a reviewed Pi thinking map with the protocol it depends on", () => {
@@ -51,37 +50,15 @@ describe("preset model metadata sources", () => {
     }
   });
 
-  it("keeps a partner's own window over the vendor default", () => {
-    // FluxA 转售的百度国际 team 部署：glm-5.2 是 500K，不是原厂的 1M。
-    const modelsDev: ModelsDevResponse = {
-      zhipuai: {
-        api: "https://open.bigmodel.cn/api/paas/v4",
-        models: { "glm-5.2": { limit: { context: 1000000 } } },
-      },
-      openrouter: {
-        models: {
-          "z-ai/glm-5.2": { canonical_model_id: "zhipuai/glm-5.2" },
-        },
-      },
-    };
-    expect(
-      resolveModelMetadata("glm-5.2", {
-        baseUrl: "https://api.baiduqianfan.ai/v2/tokenplan/team",
-        presets: codexPresetModelSources(),
-        modelsDev,
-      })?.contextWindow,
-    ).toBe(500000);
-  });
-
   it("reads OpenCode limits from the preset for the same address", () => {
     expect(
-      resolveModelMetadata("moonshotai/kimi-k3.1-pro", {
-        baseUrl: "https://api.ppio.com/openai/v1",
+      resolveModelMetadata("deepseek-flash", {
+        baseUrl: "https://api.deepseek.com/v1",
         presets: opencodePresetModelSources(),
       }),
     ).toMatchObject({
-      contextWindow: 1048576,
-      maxOutputTokens: 131072,
+      contextWindow: 1000000,
+      maxOutputTokens: 384000,
       inputModalities: ["text", "image"],
     });
   });
@@ -89,8 +66,6 @@ describe("preset model metadata sources", () => {
   it("caps GPT windows at the subscription window except on API-billed platforms", () => {
     // 这几家按 API 计费，GPT 窗口就是 OpenAI API 的 1.05M；其余（中转多走订阅）一律封顶。
     const apiBilledHosts = new Set([
-      "openrouter.ai",
-      "ai-gateway.vercel.sh",
       "api.cloudflare.com",
       "inference.do-ai.run",
     ]);
@@ -144,7 +119,7 @@ describe("preset model metadata sources", () => {
           !(host && apiBilledHosts.has(host)),
       ),
     ).toEqual([]);
-    // 例外确实在用：四家都至少有一个 GPT 窗口超过封顶值。
+    // 例外确实在用：各家都至少有一个 GPT 窗口超过封顶值。
     expect(
       new Set(
         gptWindows
