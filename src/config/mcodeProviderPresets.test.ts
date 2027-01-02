@@ -40,8 +40,8 @@ describe("mcodeProviderPresets", () => {
   });
 
   it("gives adaptive-thinking Claude models effort options alongside their compat", () => {
-    const pi = piPreset("PackyCode");
-    const mcode = mcodePreset("PackyCode");
+    const pi = piPreset("Microsoft Foundry");
+    const mcode = mcodePreset("Microsoft Foundry");
     expect(mcode).toBeDefined();
     expect(Object.keys(mcode!.settingsConfig.models)).toEqual(
       pi.settingsConfig.models.map((model) => model.id),
@@ -54,7 +54,9 @@ describe("mcodeProviderPresets", () => {
   });
 
   it("keeps dialect presets, relying on compat instead of effort options", () => {
-    const deepseek = Object.values(mcodePreset("PPIO")!.settingsConfig.models);
+    const deepseek = Object.values(
+      mcodePreset("Xiaomi MiMo")!.settingsConfig.models,
+    );
     expect(deepseek[0].compat).toMatchObject({
       thinkingFormat: "deepseek",
       requiresReasoningContentOnAssistantMessages: true,

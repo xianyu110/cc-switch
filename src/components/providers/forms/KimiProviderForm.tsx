@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
@@ -439,34 +440,38 @@ export function KimiProviderForm({
         [key]: { ...configRef.current.models[key], ...patch },
       },
     });
+  const choosePreset = (id: string) => {
+    setPresetId(id);
+    setProxyUrl("");
+    if (id === KIMI_ACCOUNT_PRESET_ID) return;
+    const preset =
+      id === "custom" ? undefined : kimiProviderPresets[Number(id)];
+    setCategory(preset?.category ?? "custom");
+    placeholderContextKeys.current.clear();
+    update(
+      kimiConfigSchema.parse(
+        structuredClone(preset?.settingsConfig ?? emptyKimiConfig()),
+      ),
+      preset?.providerKey || "custom",
+    );
+    setProviderKey(preset?.providerKey ?? "");
+    form.reset({
+      name: preset?.nameKey ? t(preset.nameKey) : (preset?.name ?? ""),
+      notes: "",
+      websiteUrl: preset?.websiteUrl ?? "",
+      icon: preset?.icon ?? "",
+      iconColor: preset?.iconColor ?? "",
+      settingsConfig: "",
+    });
+  };
+
+  useDefaultMomoPreset(!isEdit, PRESETS, choosePreset);
+
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESETS}
-      onPresetChange={(id) => {
-        setPresetId(id);
-        setProxyUrl("");
-        if (id === KIMI_ACCOUNT_PRESET_ID) return;
-        const preset =
-          id === "custom" ? undefined : kimiProviderPresets[Number(id)];
-        setCategory(preset?.category ?? "custom");
-        placeholderContextKeys.current.clear();
-        update(
-          kimiConfigSchema.parse(
-            structuredClone(preset?.settingsConfig ?? emptyKimiConfig()),
-          ),
-          preset?.providerKey || "custom",
-        );
-        setProviderKey(preset?.providerKey ?? "");
-        form.reset({
-          name: preset?.nameKey ? t(preset.nameKey) : (preset?.name ?? ""),
-          notes: "",
-          websiteUrl: preset?.websiteUrl ?? "",
-          icon: preset?.icon ?? "",
-          iconColor: preset?.iconColor ?? "",
-          settingsConfig: "",
-        });
-      }}
+      onPresetChange={choosePreset}
     />
   );
   if (isAccountLogin) {

@@ -66,6 +66,11 @@ async function mount(
     </QueryClientProvider>,
   );
   await waitFor(() => expect(client.isFetching()).toBe(0));
+  if (!initialData) {
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
+  }
   return {
     submit,
     save: screen.getByRole("button", { name: "save-provider" }),

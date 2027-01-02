@@ -223,16 +223,13 @@ describe("preset helpers", () => {
         .find((section) => section.group === "thirdparty")
         ?.items.map((item) => item.row.key);
 
-    // FastAIToken 登记了正权重，排在第三方平台最后
-    expect(thirdpartyRows()).toEqual(["gamma", "zeta", "fastaitoken"]);
-    expect(
-      getVisiblePresetRows(withWeighted, { query: "", t }).at(-1)?.row.key,
-    ).toBe("fastaitoken");
+    // FastAIToken 已去掉正权重，按名称排
+    expect(thirdpartyRows()).toEqual(["fastaitoken", "gamma", "zeta"]);
 
     // 负权重排在前面
     PRESET_SORT_WEIGHTS.Zeta = -100;
     try {
-      expect(thirdpartyRows()).toEqual(["zeta", "gamma", "fastaitoken"]);
+      expect(thirdpartyRows()).toEqual(["zeta", "fastaitoken", "gamma"]);
     } finally {
       delete PRESET_SORT_WEIGHTS.Zeta;
     }
@@ -357,11 +354,7 @@ describe("preset families", () => {
       kind: "single",
       dimension: "region",
     });
-    // 两维都没写：用域名区分
-    expect(layoutOf(claude, "sudocode")).toEqual({
-      kind: "single",
-      dimension: null,
-    });
+    // 两维都没写、用域名区分的 SudoCode 属于已去掉的第三方平台，不再断言
     expect(presetVersionLayout(tencentPartial)).toEqual({ kind: "list" });
   });
 

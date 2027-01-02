@@ -603,6 +603,12 @@ function PresetPicker({
         ? []
         : matching.filter((item) => presetRowGroup(item.row) === category);
 
+  // MomoAI 固定在「自定义配置」旁边，作为默认预设；分类列表里不再重复出现。
+  const isMomoRow = (item: (typeof shown)[number]) =>
+    item.row.versions.some((entry) => entry.preset.name === "MomoAI");
+  const pinnedMomo = shown.filter(isMomoRow);
+  const shownWithoutMomo = shown.filter((item) => !isMomoRow(item));
+
   const navItems: PickerCategory[] = [
     "all",
     ...PRESET_GROUP_ORDER.filter((group) => groups.has(group)),
@@ -767,8 +773,11 @@ function PresetPicker({
           ) : category === "all" ? (
             // 「全部」按左侧分类分段，段内按名称；自定义配置固定在最上面
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-2">{customRow}</div>
-              {sectionPresetRows(shown).map((section) => (
+              <div className="grid grid-cols-2 gap-2">
+                {customRow}
+                {pinnedMomo.map(renderRow)}
+              </div>
+              {sectionPresetRows(shownWithoutMomo).map((section) => (
                 <section
                   key={section.group}
                   aria-labelledby={`preset-section-${section.group}`}
@@ -789,7 +798,8 @@ function PresetPicker({
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {customRow}
-              {shown.map(renderRow)}
+              {pinnedMomo.map(renderRow)}
+              {shownWithoutMomo.map(renderRow)}
             </div>
           )}
         </div>

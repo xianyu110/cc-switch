@@ -1011,6 +1011,9 @@ describe("PiProviderForm", () => {
           onCancel={() => {}}
         />,
       );
+      fireEvent.click(
+        screen.getByRole("button", { name: "providerPreset.custom" }),
+      );
       expect(
         screen.queryByText("providerForm.validation.urlRequired"),
       ).not.toBeInTheDocument();
@@ -1043,6 +1046,9 @@ describe("PiProviderForm", () => {
         onSubmit={vi.fn()}
         onCancel={() => {}}
       />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
     );
     fireEvent.change(screen.getByLabelText("provider.websiteUrl"), {
       target: { value: "not a url" },

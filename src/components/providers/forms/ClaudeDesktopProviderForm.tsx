@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import {
   ChevronDown,
   ChevronRight,
@@ -1185,6 +1186,8 @@ export function ClaudeDesktopProviderForm({
       </Button>
     </div>
   );
+
+  useDefaultMomoPreset(!initialData, presetEntries, handlePresetChange);
 
   return (
     <Form {...form}>

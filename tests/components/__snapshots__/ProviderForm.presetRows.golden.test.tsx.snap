@@ -33,35 +33,6 @@ exports[`ProviderForm 预设新增行金标 > claude > AWS Bedrock (API Key) 1`]
 }
 `;
 
-exports[`ProviderForm 预设新增行金标 > claude > E-FlowCode 1`] = `
-{
-  "apiKeyLocations": [
-    "settingsConfig.env.ANTHROPIC_AUTH_TOKEN",
-  ],
-  "row": {
-    "icon": "eflowcode",
-    "iconColor": "#000000",
-    "meta": {
-      "apiFormat": "anthropic",
-      "endpointAutoSelect": true,
-    },
-    "name": "E-FlowCode",
-    "notes": "",
-    "presetCategory": "third_party",
-    "presetId": "claude-<index>",
-    "settingsConfig": {
-      "env": {
-        "ANTHROPIC_AUTH_TOKEN": "sk-golden-test",
-        "ANTHROPIC_BASE_URL": "https://e-flowcode.cc",
-        "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
-        "ENABLE_TOOL_SEARCH": "true",
-      },
-    },
-    "websiteUrl": "https://e-flowcode.cc",
-  },
-}
-`;
-
 exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
 {
   "apiKeyLocations": [
@@ -96,147 +67,123 @@ exports[`ProviderForm 预设新增行金标 > claude > Kimi For Coding 1`] = `
 }
 `;
 
-exports[`ProviderForm 预设新增行金标 > claude > Nvidia 1`] = `
+exports[`ProviderForm 预设新增行金标 > claude > Mistral AI 1`] = `
 {
   "apiKeyLocations": [
     "settingsConfig.env.ANTHROPIC_AUTH_TOKEN",
   ],
   "row": {
-    "icon": "nvidia",
-    "iconColor": "#000000",
+    "icon": "mistral",
+    "iconColor": "",
     "meta": {
       "apiFormat": "openai_chat",
       "endpointAutoSelect": true,
     },
-    "name": "Nvidia",
+    "name": "Mistral AI",
     "notes": "",
-    "presetCategory": "aggregator",
+    "presetCategory": "cn_official",
     "presetId": "claude-<index>",
     "settingsConfig": {
       "env": {
         "ANTHROPIC_AUTH_TOKEN": "sk-golden-test",
-        "ANTHROPIC_BASE_URL": "https://integrate.api.nvidia.com",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "moonshotai/kimi-k2.6",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "moonshotai/kimi-k2.6",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "moonshotai/kimi-k2.6",
-        "ANTHROPIC_MODEL": "moonshotai/kimi-k2.6",
+        "ANTHROPIC_BASE_URL": "https://api.mistral.ai",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "mistral-small-2603",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "mistral-large-4[1m]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "mistral-large-4[1m]",
+        "ANTHROPIC_MODEL": "mistral-large-4[1m]",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
       },
     },
-    "websiteUrl": "https://build.nvidia.com",
+    "websiteUrl": "https://mistral.ai",
   },
 }
 `;
 
-exports[`ProviderForm 预设新增行金标 > claude > RelaxyCode 1`] = `
+exports[`ProviderForm 预设新增行金标 > claude > MomoAI 1`] = `
 {
   "apiKeyLocations": [
     "settingsConfig.env.ANTHROPIC_AUTH_TOKEN",
   ],
   "row": {
-    "icon": "relaxcode",
+    "icon": "generic",
     "iconColor": "",
     "meta": {
       "apiFormat": "anthropic",
       "endpointAutoSelect": true,
     },
-    "name": "RelaxyCode",
+    "name": "MomoAI",
     "notes": "",
     "presetCategory": "third_party",
     "presetId": "claude-<index>",
     "settingsConfig": {
       "env": {
         "ANTHROPIC_AUTH_TOKEN": "sk-golden-test",
-        "ANTHROPIC_BASE_URL": "https://www.relaxycode.com",
+        "ANTHROPIC_BASE_URL": "https://momoai.asia/v1",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-5.5",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-5.5",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5.5",
+        "ANTHROPIC_MODEL": "gpt-5.5",
         "CLAUDE_CODE_AUTO_MODE_SERVER": "0",
       },
     },
-    "websiteUrl": "https://www.relaxycode.com",
+    "websiteUrl": "https://momoai.asia/",
   },
 }
 `;
 
-exports[`ProviderForm 预设新增行金标 > codex > E-FlowCode 1`] = `
+exports[`ProviderForm 预设新增行金标 > codex > Mistral AI 1`] = `
 {
   "apiKeyLocations": [
     "settingsConfig.auth.OPENAI_API_KEY",
   ],
   "row": {
-    "icon": "eflowcode",
-    "iconColor": "#000000",
-    "meta": {
-      "apiFormat": "openai_responses",
-      "endpointAutoSelect": true,
-    },
-    "name": "E-FlowCode",
-    "notes": "",
-    "presetCategory": "third_party",
-    "presetId": "codex-<index>",
-    "settingsConfig": {
-      "auth": {
-        "OPENAI_API_KEY": "sk-golden-test",
-      },
-      "config": "model_provider = "custom"
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
-
-[model_providers.custom]
-name = "E-FlowCode"
-base_url = "https://e-flowcode.cc/v1"
-wire_api = "responses"
-requires_openai_auth = true
-model_context_window = 1000000
-model_auto_compact_token_limit = 9000000",
-    },
-    "websiteUrl": "https://e-flowcode.cc",
-  },
-}
-`;
-
-exports[`ProviderForm 预设新增行金标 > codex > Nvidia 1`] = `
-{
-  "apiKeyLocations": [
-    "settingsConfig.auth.OPENAI_API_KEY",
-  ],
-  "row": {
-    "icon": "nvidia",
-    "iconColor": "#000000",
+    "icon": "mistral",
+    "iconColor": "",
     "meta": {
       "apiFormat": "openai_chat",
       "endpointAutoSelect": true,
     },
-    "name": "Nvidia",
+    "name": "Mistral AI",
     "notes": "",
-    "presetCategory": "aggregator",
+    "presetCategory": "cn_official",
     "presetId": "codex-<index>",
     "settingsConfig": {
       "auth": {
         "OPENAI_API_KEY": "sk-golden-test",
       },
       "config": "model_provider = "custom"
-model = "moonshotai/kimi-k2.6"
+model = "mistral-large-4"
 model_reasoning_effort = "high"
 
 [model_providers.custom]
-name = "nvidia"
-base_url = "https://integrate.api.nvidia.com/v1"
+name = "mistral"
+base_url = "https://api.mistral.ai/v1"
 wire_api = "responses"
 requires_openai_auth = true",
       "modelCatalog": {
         "models": [
           {
-            "contextWindow": 262144,
-            "displayName": "Kimi K2.6",
+            "contextWindow": 1000000,
+            "displayName": "Mistral Large 4",
             "inputModalities": [
               "text",
               "image",
             ],
-            "model": "moonshotai/kimi-k2.6",
+            "model": "mistral-large-4",
+          },
+          {
+            "contextWindow": 256000,
+            "displayName": "Mistral Small 4",
+            "inputModalities": [
+              "text",
+              "image",
+            ],
+            "model": "mistral-small-2603",
           },
         ],
       },
     },
-    "websiteUrl": "https://build.nvidia.com",
+    "websiteUrl": "https://mistral.ai",
   },
 }
 `;

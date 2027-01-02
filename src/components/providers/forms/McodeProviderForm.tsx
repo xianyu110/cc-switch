@@ -2,6 +2,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
 import { Label } from "@/components/ui/label";
@@ -245,6 +246,8 @@ export function McodeProviderForm({
       settingsConfig: JSON.stringify(next),
     });
   };
+  useDefaultMomoPreset(!initialData, presetEntries, choosePreset);
+
   const presetSelector = !initialData && (
     <ProviderPresetSelector
       selectedPresetId={presetId}

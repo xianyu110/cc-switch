@@ -114,6 +114,11 @@ function renderForm(
       />
     </QueryClientProvider>,
   );
+  if (!initialData) {
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
+  }
   return { ...view, onSubmit };
 }
 
@@ -393,33 +398,6 @@ describe("ClaudeDesktopProviderForm", () => {
     ).toHaveTextContent("直连");
     expect(screen.getByText("模型列表")).toBeInTheDocument();
     expect(screen.queryByText("模型角色")).not.toBeInTheDocument();
-  });
-
-  it("直连预设保留预设模型列表", async () => {
-    const user = userEvent.setup();
-    const onSubmit = vi.fn();
-    renderForm(undefined, onSubmit);
-
-    await user.click(screen.getByRole("button", { name: /PackyCode/ }));
-
-    expect(screen.getByDisplayValue("claude-sonnet-5")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("claude-opus-5")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("claude-haiku-4-5")).toBeInTheDocument();
-
-    await user.clear(screen.getByDisplayValue("claude-sonnet-5"));
-    await user.type(screen.getByLabelText("API Key"), "sk-test");
-    await user.click(screen.getByRole("button", { name: "保存" }));
-
-    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(
-      onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes,
-    ).toMatchObject({
-      "claude-opus-5": { model: "claude-opus-5" },
-      "claude-haiku-4-5": { model: "claude-haiku-4-5" },
-    });
-    expect(
-      onSubmit.mock.calls[0][0].meta.claudeDesktopModelRoutes,
-    ).not.toHaveProperty("claude-sonnet-5");
   });
 
   it("直连与模型映射分别保留自己的模型列表", async () => {
@@ -1417,7 +1395,7 @@ describe("ClaudeDesktopProviderForm", () => {
       type(userAgent(), "agent/1.0");
       type(headers(), '{"X-Test":"1"}');
       type(body(), '{"temperature":1}');
-      await user.click(screen.getByRole("button", { name: /PackyCode/ }));
+      await user.click(screen.getByRole("button", { name: /MomoAI/ }));
 
       for (const field of [userAgent(), headers(), body()]) {
         expect(field).toHaveValue("");

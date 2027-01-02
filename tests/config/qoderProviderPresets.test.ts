@@ -41,14 +41,8 @@ describe("Qoder provider presets", () => {
     expect(
       rows.find(({ row }) => row.family === "kimi")?.row.versions,
     ).toHaveLength(4);
-    expect(find("OpenRouter").settingsConfig).toMatchObject({
-      protocol: "anthropic",
-      authType: "api-key",
-      baseUrl: "https://openrouter.ai/api",
-    });
-    expect(find("RightCode").settingsConfig).toMatchObject({
-      protocol: "openai-responses",
-      authType: "bearer",
+    expect(find("MomoAI").settingsConfig).toMatchObject({
+      baseUrl: "https://momoai.asia/v1",
     });
     expect(find("EveryAPI")).toBeUndefined();
     expect(find("Ollama").settingsConfig).toMatchObject({
@@ -63,7 +57,7 @@ describe("Qoder provider presets", () => {
       new Set(
         qoderProviderPresets.map((preset) => preset.settingsConfig.protocol),
       ),
-    ).toEqual(new Set(["openai", "openai-responses", "anthropic"]));
+    ).toEqual(new Set(["openai", "anthropic"]));
     expect(find("AWS Bedrock")).toBeUndefined();
     expect(find("NekoCode")).toBeUndefined();
   });

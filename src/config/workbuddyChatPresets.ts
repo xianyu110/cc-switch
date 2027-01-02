@@ -40,13 +40,6 @@ const gpt62 = (id = "gpt-6.2-sol"): PiPresetModel[] => [
   piModel("openai/gpt-6.2-sol", { id }),
 ];
 
-const claudeModels = (): PiPresetModel[] => [
-  piModel("anthropic/claude-opus-5.5", { id: "claude-opus-5-5" }),
-  piModel("anthropic/claude-sonnet-5.5", { id: "claude-sonnet-5-5" }),
-  piModel("anthropic/claude-haiku-5.5", { id: "claude-haiku-5-5" }),
-  piModel("anthropic/claude-fable-5.1", { id: "claude-fable-5-1" }),
-];
-
 const kimiForCodingModels = (): PiPresetModel[] => [
   {
     ...piModel("moonshotai/kimi-k3.2-flash", { id: "k3.2-flash" }),
@@ -92,56 +85,7 @@ const model = (
   }) as PiPresetModel;
 
 // 同一地址也提供 Chat Completions 的中转，模型用各家 GPT 分组的 gpt-6.2-sol。
-const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
-  ["88API", "https://api.88api.net/v1"],
-  ["9527CODE", "https://9527code.fun/v1"],
-  // Key 按产品分开，用 Codex 那把 GPT Key；Chat 路径上 gpt-6.2-sol 能过模型路由（假 Key 报
-  // Key 无效，假模型名报 MODEL_ROUTE_NOT_FOUND）
-  ["AICodeMirror", "https://api.aicodemirror.net/v1"],
-  ["AICodeWith", "https://api.aicodewith.ai/v1"],
-  ["AICoding", "https://api.aicoding.inc/v1"],
-  ["AIComing", "https://api.aicoming.top/v1"],
-  ["AIGoCode", "https://api.aigocode.dev/v1"],
-  ["AiHubMix", "https://aihubmix.com/v1"],
-  ["AllTokens", "https://alltokens.cc/v1"],
-  ["APIKEY.FUN", "https://ai.api.tm/v1"],
-  ["APIONE", "https://api.apione.ai/v1"],
-  ["BotCF", "https://botcf.com/v1"],
-  ["BuyToken", "https://api.buytoken.work/v1"],
-  ["CherryIN", "https://open.cherryin.net/v1", "openai/gpt-6.2-sol"],
-  ["ClaudeCN", "https://claudecn.top/v1"],
-  ["CrazyRouter", "https://cn.crazyrouter.com/v1"],
-  ["Cubence", "https://api.cubence.com/v1"],
-  ["DeepRouter", "https://deeprouter.top/v1"],
-  ["DMXAPI", "https://www.dmxapi.cn/v1"],
-  ["E-FlowCode", "https://e-flowcode.cc/v1"],
-  ["GrooRoute Pro", "https://grooroute.pro/v1"],
-  ["hao.ai", "https://api.hao.ai/v1", "openai/gpt-6.2-sol"],
-  ["IKunCode", "https://api.ikuncode.ai/v1"],
-  ["Micu", "https://www.micuapi.ai/v1"],
-  ["Modelflare", "https://modelflare.dev/v1"],
-  ["NekoCode", "https://nekoapi.ai/v1"],
-  ["PackyCode", "https://www.packyapi.net/v1"],
-  // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
-  ["PIPELLM", "https://api.pipellm.ai/v1"],
-  // 网关先验 Key 再分路由，探测不出路径；首页写明支持 Chat Completions，地址用 GPT 分组的
-  ["RightCode", "https://www.rightapi.ai/codex/v1"],
-  ["RunAPI", "https://runapi.site/v1"],
-  ["RunToken", "https://www.runtoken.ai/v1"],
-  [
-    "Shengsuanyun",
-    "https://router.shengsuanyun.com/api/v1",
-    "openai/gpt-6.2-sol",
-  ],
-  ["SoleAPI", "https://soleapi.com/v1"],
-  ["Soshow", "https://maas.so-show.com/v1"],
-  ["SSSAiCode", "https://node-hk.sssaicodeapi.com/api/v1"],
-  ["SudoCode.chat", "https://api.sudocode.chat/v1"],
-  ["SudoCode.us", "https://sudocode.us/v1"],
-  ["TokenFlux", "https://tokenflux.com/v1"],
-  ["Tu-zi", "https://api.tu-zi.com/v1"],
-  ["YYLX", "https://app.yylx.io/v1"],
-];
+const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [];
 
 const CHAT_PRESETS: ChatPreset[] = [
   ...GPT_RELAYS.map(([name, baseUrl, modelId]) => ({
@@ -149,128 +93,6 @@ const CHAT_PRESETS: ChatPreset[] = [
     baseUrl,
     models: gpt62(modelId),
   })),
-  {
-    name: "PatewayAI",
-    providerKey: "cc-switch-pateway-ai",
-    baseUrl: "https://api.pateway.ai/v1",
-    models: gpt62(),
-  },
-  {
-    name: "XycAi",
-    providerKey: "cc-switch-xycai",
-    baseUrl: "https://apicdn.xycai.us/v1",
-    models: gpt62(),
-  },
-  {
-    name: "SoruxGPT",
-    family: "soruxgpt",
-    planKey: "payg",
-    baseUrl: "https://ai.soruxgpt.com/v1",
-    models: gpt62(),
-  },
-  {
-    name: "SoruxGPT Coding Plan",
-    providerKey: "cc-switch-soruxgpt-coding",
-    baseUrl: "https://app.soruxgpt.com/api/codex",
-    models: gpt62(),
-  },
-  {
-    name: "Compshare",
-    providerKey: "cc-switch-compshare",
-    baseUrl: "https://api.modelverse.cn/v1",
-    models: [
-      ...gpt62(),
-      piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),
-      piModel("zai/glm-5.3", { id: "glm-5.3" }),
-      piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
-      piModel("xiaomi/mimo-v2.6-pro", { id: "mimo-v2.6-pro" }),
-    ],
-  },
-  {
-    // 每个路径都先验 Key，探测不出；官网写明兼容 OpenAI 格式，Hermes 预设同此地址走 Chat
-    name: "Compshare Coding Plan",
-    providerKey: "cc-switch-compshare-coding",
-    baseUrl: "https://cp.compshare.cn/v1",
-    models: gpt62(),
-  },
-  {
-    // 公开价格表没有 gpt-6.2-sol，各模型都标了 openai 接口
-    name: "ClaudeAPI",
-    providerKey: "cc-switch-claudeapi",
-    baseUrl: "https://gw.apito.ai/v1",
-    models: [
-      ...claudeModels(),
-      piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),
-    ],
-  },
-  {
-    name: "JieKou AI",
-    providerKey: "cc-switch-jiekou",
-    baseUrl: "https://api.jiekou.ai/openai/v1",
-    models: claudeModels(),
-  },
-  {
-    name: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    models: [
-      piModel("anthropic/claude-opus-5.5", { id: "anthropic/claude-opus-5.5" }),
-      piModel("anthropic/claude-sonnet-5.5", {
-        id: "anthropic/claude-sonnet-5.5",
-      }),
-      piModel("anthropic/claude-haiku-5.5", {
-        id: "anthropic/claude-haiku-5.5",
-      }),
-      ...gpt62("openai/gpt-6.2-sol"),
-      piModel("google/gemini-3.8-flash", { id: "google/gemini-3.8-flash" }),
-    ],
-  },
-  {
-    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/inference/openai/v1/models），
-    // Chat 只有开源和国产模型
-    name: "OpenCode Zen",
-    providerKey: "cc-switch-opencode-zen",
-    baseUrl: "https://opencode.ai/inference/openai/v1",
-    models: [
-      piModel("zai/glm-5.3", { id: "glm-5.3" }),
-      piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),
-      piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
-      piModel("minimax/minimax-m3", { id: "minimax-m3" }),
-      piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
-    ],
-  },
-  {
-    name: "Together AI",
-    providerKey: "cc-switch-together",
-    baseUrl: "https://api.together.xyz/v1",
-    models: [
-      piModel("qwen/qwen3.7-max", { id: "Qwen/Qwen3.7-Max" }),
-      model("deepseek-ai/DeepSeek-V4.1-Flash", 1048576, { reasoning: true }),
-      piModel("moonshotai/kimi-k3", { id: "moonshotai/Kimi-K3" }),
-      piModel("zai/glm-5.3", { id: "zai-org/GLM-5.3" }),
-      piModel("zai/glm-5.3-flash", { id: "zai-org/GLM-5.3-Flash" }),
-      piModel("minimax/minimax-m3", {
-        id: "MiniMaxAI/MiniMax-M3",
-        contextWindow: 524288,
-      }),
-    ],
-  },
-  {
-    name: "SiliconFlow",
-    providerKey: "cc-switch-siliconflow",
-    baseUrl: "https://api.siliconflow.cn/v1",
-    models: [
-      model("deepseek-ai/DeepSeek-V4-Flash", 1048576, {
-        reasoning: true,
-        maxTokens: 384000,
-      }),
-    ],
-  },
-  {
-    name: "SiliconFlow en",
-    providerKey: "cc-switch-siliconflow-en",
-    baseUrl: "https://api.siliconflow.com/v1",
-    models: [piModel("minimax/minimax-m3", { id: "MiniMaxAI/MiniMax-M3" })],
-  },
   {
     name: "Fireworks AI",
     providerKey: "cc-switch-fireworks",

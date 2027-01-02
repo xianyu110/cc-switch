@@ -184,7 +184,7 @@ describe("KimiProviderForm", () => {
 
   it.each([
     { group: "vendor", name: "Kimi" },
-    { group: "thirdparty", name: "88API" },
+    { group: "thirdparty", name: "MomoAI" },
     { group: "cloud", name: "Microsoft Foundry" },
     { group: "local", name: "Ollama" },
     { group: "local", name: "LM Studio" },
@@ -518,6 +518,9 @@ describe("KimiProviderForm", () => {
         />
       </QueryClientProvider>,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
+    );
     const save = screen.getByRole("button", { name: "Save" });
     const missing = [
       "opencode.providerKeyRequired",
@@ -602,6 +605,9 @@ describe("KimiProviderForm", () => {
           onCancel={() => {}}
         />
       </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerPreset.custom" }),
     );
     fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
       target: { value: "acme" },

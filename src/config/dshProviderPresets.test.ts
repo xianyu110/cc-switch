@@ -172,27 +172,6 @@ describe("DeepSeek Harness presets", () => {
     }
   });
 
-  it("sends Command Code a session id and only its Chat Completions models", () => {
-    const matches = dshProviderPresets.filter(
-      (preset) => preset.name === "Command Code",
-    );
-    expect(matches).toHaveLength(1);
-    const { api, options, models, ...rest } = matches[0].settingsConfig;
-    expect(api).toBe("openai-completions");
-    expect(options.baseURL).toBe("https://api.commandcode.ai/provider/v1");
-    // Without it DSH sends no session id and plan requests get a 400.
-    expect(rest).toMatchObject({ compat: { promptCacheKeyMode: "enabled" } });
-    expect(Object.keys(models)[0]).toBe("deepseek/deepseek-v4.1-flash");
-    for (const [id, model] of Object.entries(models)) {
-      expect(id).not.toMatch(/claude/i);
-      expect(model.reasoningEfforts).toEqual({
-        low: "low",
-        high: "high",
-        max: "max",
-      });
-    }
-  });
-
   it("does not advertise transports the native adapter cannot use", () => {
     const unsupported = piProviderPresets.filter((preset) =>
       [

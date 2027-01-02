@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDefaultMomoPreset } from "./useDefaultMomoPreset";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -1654,6 +1655,8 @@ export function PiProviderForm({
         )
       : PI_API_FORMATS;
   const isKnownApiFormat = apiFormats.some((format) => format.value === api);
+
+  useDefaultMomoPreset(!isEdit, presetEntries, selectPreset);
 
   const presetSelector = (
     <ProviderPresetSelector

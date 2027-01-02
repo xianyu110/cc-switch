@@ -57,13 +57,7 @@ describe("kimiProviderPresets", () => {
     expect(new Set(kimiProviderPresets.map(presetGroup))).toEqual(
       new Set(["vendor", "thirdparty", "cloud", "local"]),
     );
-    for (const name of [
-      "88API",
-      "A6API",
-      "AICodeMirror",
-      "OpenRouter",
-      "TokenFactory",
-    ]) {
+    for (const name of ["MomoAI"]) {
       expect(presetGroup(find(name))).toBe("thirdparty");
       expect(find(name).apiKeyUrl).toBeTruthy();
     }
@@ -153,10 +147,6 @@ describe("kimiProviderPresets", () => {
       base_url: "https://YOUR_RESOURCE_NAME.services.ai.azure.com/anthropic",
     });
     expect(find("AWS Bedrock")).toBeUndefined();
-    expect(find("OpenRouter").settingsConfig.provider).toMatchObject({
-      type: "anthropic",
-      base_url: "https://openrouter.ai/api",
-    });
   });
 
   it.each([
@@ -215,7 +205,7 @@ describe("kimiProviderPresets", () => {
           expect(config.support_efforts).toContain(config.default_effort);
       }
     }
-    expect(model("PackyCode", "claude-opus-5-5")).toMatchObject({
+    expect(model("Microsoft Foundry", "claude-opus-5-5")).toMatchObject({
       adaptive_thinking: true,
       max_output_size: 128000,
     });

@@ -1,0 +1,12 @@
+{
+  "version": "4.0.68",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "去掉各工具预设里的第三方平台，新增供应商默认使用 MomoAI",
+      "zh-TW": "移除各工具預設中的第三方平台，新增供應商預設使用 MomoAI",
+      "en": "Removed third-party platform presets; new providers now default to MomoAI",
+      "ja": "各ツールのプリセットからサードパーティを削除し、新規プロバイダーの既定を MomoAI にしました"
+    }
+  ]
+}
